@@ -5,7 +5,9 @@ use eframe::egui::{
     emath::Rot2,
 };
 
-use crate::assets::{AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor};
+use crate::assets::{
+    AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor_for_skin,
+};
 use crate::sim::Facing;
 
 #[derive(Debug, Clone, Copy)]
@@ -127,6 +129,20 @@ fn paint_textured_quad(
     painter.add(mesh);
 }
 
+/// Maps Jump / airborne physics state to the 4-frame Jump animation:
+/// 0 = crouch/anticipation, 1 = rising upward, 2 = apex / descending, 3 = landing crouch.
+pub fn jump_phase_frame(vy: f32, on_ground: bool, state_timer: f32, is_jump_state: bool) -> u32 {
+    if is_jump_state && state_timer > 1.52 {
+        0
+    } else if !on_ground && vy < -50.0 {
+        1
+    } else if !on_ground && vy < 140.0 {
+        2
+    } else {
+        3
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn draw_pet_with_accessory(
     painter: &egui::Painter,
@@ -141,10 +157,12 @@ pub fn draw_pet_with_accessory(
     facing: Facing,
     time_secs: f32,
     base_squash: f32,
+    forced_frame: Option<u32>,
     draw_preview_fx: bool,
 ) {
     let skin = assets.get_skin(skin_id);
     let procedural = skin.uses_procedural_anim(anim);
+    let is_multiframe = !skin.procedural_anim && !skin.is_retro && !skin.is_custom;
     let pose = compute_anim_pose(anim, time_secs, base_squash, procedural);
 
     let size_w = base_rect.width() * pose.scale_x;
@@ -154,7 +172,10 @@ pub fn draw_pet_with_accessory(
     let draw_rect = Rect::from_min_size(Pos2::new(draw_x, draw_y), Vec2::new(size_w, size_h));
     let pivot = Pos2::new(draw_rect.center().x, draw_rect.bottom());
 
-    let (mut uv0, mut uv1, _) = skin.frame_uv(anim, time_secs);
+    let (mut uv0, mut uv1, _) = match forced_frame {
+        Some(idx) => skin.frame_uv_at(anim, idx),
+        None => skin.frame_uv(anim, time_secs),
+    };
     if facing == Facing::Right {
         std::mem::swap(&mut uv0[0], &mut uv1[0]);
     }
@@ -172,12 +193,12 @@ pub fn draw_pet_with_accessory(
         );
     }
 
-    // Accessory overlay layer — unified anchor math for all skins (Classic Pixel, Custom, and Retro V1)
+    // Accessory overlay layer — unified anchor math for all skins (Classic Pixel, Multi-frame Bunny, Custom, and Retro V1)
     if accessory != AccessoryId::None
         && let Some(acc_tex) = accessory_textures.get(&accessory)
         && !(skin.is_retro && anim == AnimationKind::Sleep)
     {
-        let anchor = accessory_anchor(species, accessory);
+        let anchor = accessory_anchor_for_skin(species, accessory, anim, is_multiframe);
         let rel_x = if facing == Facing::Right {
             1.0 - anchor.rel_x
         } else {
@@ -219,8 +240,8 @@ pub fn draw_pet_with_accessory(
         );
     }
 
-    // Preview-only floating emotions inside Skins & Outfits studio
-    if draw_preview_fx {
+    // Preview-only floating emotions inside Skins & Outfits studio (skip when baked into sprite sheet)
+    if draw_preview_fx && !skin.has_baked_fx {
         let bob = (time_secs * 3.0).sin() * 4.0;
         if anim == AnimationKind::Pet {
             draw_pixel_heart(

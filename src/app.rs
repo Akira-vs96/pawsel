@@ -100,6 +100,9 @@ impl PawselApp {
                 &bounds,
             );
         }
+        for pet in &mut world.pets {
+            pet.has_baked_fx = assets.get_skin(&pet.skin_id).has_baked_fx;
+        }
 
         let tray = TrayController::new();
         let show_manager = opts.open_manager || !tray.available;
@@ -235,9 +238,13 @@ impl PawselApp {
                     let sp = shared.manager_state.selected_species.clone();
                     let skin = shared.manager_state.selected_skin_id.clone();
                     let acc = shared.manager_state.selected_accessory;
-                    shared
+                    let baked = shared.assets.get_skin(&skin).has_baked_fx;
+                    let pid = shared
                         .world
                         .spawn_pet(sp.display_name(), sp, skin, acc, &bounds);
+                    if let Some(pet) = shared.world.get_pet_mut(pid) {
+                        pet.has_baked_fx = baked;
+                    }
                     shared.pets_visible = true;
                     self.persist_config(shared);
                 }
@@ -409,21 +416,26 @@ impl PawselApp {
                     accessory,
                 } => {
                     let bounds = self.current_local_bounds(None);
+                    let baked = shared.assets.get_skin(&skin_id).has_baked_fx;
                     if !shared.config.system.multi_pet_mode && !shared.world.pets.is_empty() {
                         if let Some(pet) = shared.world.pets.first_mut() {
                             pet.name = species.display_name();
                             pet.species = species;
                             pet.skin_id = skin_id;
                             pet.accessory = accessory;
+                            pet.has_baked_fx = baked;
                         }
                     } else {
-                        shared.world.spawn_pet(
+                        let pid = shared.world.spawn_pet(
                             species.display_name(),
                             species,
                             skin_id,
                             accessory,
                             &bounds,
                         );
+                        if let Some(pet) = shared.world.get_pet_mut(pid) {
+                            pet.has_baked_fx = baked;
+                        }
                     }
                     shared.pets_visible = true;
                     self.persist_config(shared);
@@ -444,10 +456,11 @@ impl PawselApp {
                     skin_id,
                     accessory,
                 } => {
-                    let new_species = shared
+                    let (new_species, baked) = shared
                         .assets
                         .get_skin_exact(&skin_id)
-                        .map(|s| s.species.clone());
+                        .map(|s| (Some(s.species.clone()), s.has_baked_fx))
+                        .unwrap_or((None, false));
                     let applied_name = if let Some(pet) = shared.world.get_pet_mut(pet_id) {
                         if let Some(sp) = new_species {
                             if pet.name == pet.species.display_name() {
@@ -457,6 +470,7 @@ impl PawselApp {
                         }
                         pet.skin_id = skin_id.clone();
                         pet.accessory = accessory;
+                        pet.has_baked_fx = baked;
                         Some(pet.name.clone())
                     } else {
                         None
@@ -484,6 +498,7 @@ impl PawselApp {
                                 && let Some(pet) = shared.world.get_pet_mut(pid)
                             {
                                 pet.skin_id = id;
+                                pet.has_baked_fx = false;
                             }
                             self.persist_config(shared);
                         }

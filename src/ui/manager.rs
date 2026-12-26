@@ -1432,6 +1432,7 @@ fn draw_skin_preview(
         Facing::Left,
         time_secs,
         1.0,
+        None,
         draw_preview_fx,
     );
 }

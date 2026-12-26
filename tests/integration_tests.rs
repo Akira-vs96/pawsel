@@ -33,30 +33,52 @@ fn builtin_species_and_skins_load_cleanly() {
         let skins = mgr.skins_for_species(&species);
         assert!(!skins.is_empty(), "Expected built-in skins for {species:?}");
 
-        // First skin must be the new Default / Classic Pixel 64x64 sprite
+        // First skin must be the new Default / Classic Pixel 256x384 multi-frame (6x4) sprite sheet
         let default_skin = skins[0];
         assert!(
             !default_skin.is_retro,
             "Default skin must be new Classic Pixel"
         );
-        assert!(default_skin.procedural_anim);
+        assert!(
+            !default_skin.procedural_anim,
+            "Default 6x4 skin must use real sprite frames for {species:?}"
+        );
+        assert!(
+            default_skin.has_baked_fx,
+            "Default 6x4 skin must mark baked FX (food/Zzz/hearts) for {species:?}"
+        );
         assert_eq!(default_skin.manifest.frame_width, 64);
         assert_eq!(default_skin.manifest.frame_height, 64);
+        assert_eq!(default_skin.sheet.width(), 256);
+        assert_eq!(default_skin.sheet.height(), 384);
         assert_eq!(default_skin.manifest.name, "Default / Classic Pixel");
         assert_eq!(
             default_skin.sheet.get_pixel(0, 0)[3],
             0,
             "Top-left corner must be transparent"
         );
+        for anim in [
+            AnimationKind::Idle,
+            AnimationKind::Walk,
+            AnimationKind::Jump,
+            AnimationKind::Eat,
+            AnimationKind::Sleep,
+            AnimationKind::Pet,
+        ] {
+            assert_eq!(
+                default_skin.clip(anim).frames,
+                4,
+                "Expected 4 frames for {species:?} {anim:?}"
+            );
+            assert!(!default_skin.uses_procedural_anim(anim));
+        }
 
         // Old procedural 32x32 sprites must be preserved as Retro / Minimal (V1)
-        let has_retro = skins
+        let retro = skins
             .iter()
-            .any(|s| s.is_retro && s.manifest.name == "Retro / Minimal (V1)");
-        assert!(
-            has_retro,
-            "Missing Retro / Minimal (V1) skin for {species:?}"
-        );
+            .find(|s| s.is_retro && s.manifest.name == "Retro / Minimal (V1)")
+            .unwrap_or_else(|| panic!("Missing Retro / Minimal (V1) skin for {species:?}"));
+        assert!(!retro.has_baked_fx);
 
         for skin in skins {
             validate_manifest_against_sheet(
@@ -88,6 +110,18 @@ fn builtin_species_and_skins_load_cleanly() {
             "Missing Bunny skin {expected}"
         );
     }
+
+    // Verify Bunny recolors are 256x384 multi-frame while cyber_bunny stays procedural 64x64
+    for recolor_id in ["strawberry_pink", "tuxedo_black", "golden_caramel"] {
+        let s = mgr
+            .get_skin_exact(recolor_id)
+            .unwrap_or_else(|| panic!("Missing recolored bunny skin {recolor_id}"));
+        assert_eq!((s.sheet.width(), s.sheet.height()), (256, 384));
+        assert!(!s.procedural_anim && s.has_baked_fx);
+    }
+    let cyber = mgr.get_skin_exact("cyber_bunny").unwrap();
+    assert_eq!((cyber.sheet.width(), cyber.sheet.height()), (64, 64));
+    assert!(cyber.procedural_anim && !cyber.has_baked_fx);
 
     // Verify all 6 wearable accessories load cleanly as 48x48 RGBA images with valid anchors
     for acc in AccessoryId::ALL {
@@ -667,6 +701,82 @@ fn single_frame_png_import_and_corrupt_rejection() {
     let corrupt = dir.join("broken.png");
     fs::write(&corrupt, b"not a png").unwrap();
     assert!(mgr.import_sprite_file(&corrupt).is_err());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn all_six_species_24_frames_and_jump_phases() {
+    use pawsel::ui::sprite_render::jump_phase_frame;
+
+    let dir = unique_temp_dir("all_frames");
+    let mgr = AssetManager::new(dir.clone());
+    let anims = [
+        AnimationKind::Idle,
+        AnimationKind::Walk,
+        AnimationKind::Jump,
+        AnimationKind::Eat,
+        AnimationKind::Sleep,
+        AnimationKind::Pet,
+    ];
+
+    // Check all 144 frames across all 6 default species
+    for sp in SpeciesId::BUILTIN {
+        let skin = mgr.get_skin_exact(sp.default_skin_id()).unwrap();
+        for anim in anims {
+            for f in 0..4u32 {
+                let frame = skin.extract_frame(anim, f);
+                assert_eq!((frame.width(), frame.height()), (64, 64));
+                assert_eq!(
+                    frame.get_pixel(0, 0)[3],
+                    0,
+                    "{sp:?} {anim:?} frame {f} must have transparent corner"
+                );
+                let mut bottom_y = None;
+                for y in (0..64).rev() {
+                    if (0..64).any(|x| frame.get_pixel(x, y)[3] > 0) {
+                        bottom_y = Some(y + 1);
+                        break;
+                    }
+                }
+                let by = bottom_y.unwrap_or_else(|| panic!("{sp:?} {anim:?} frame {f} is empty"));
+                assert!(
+                    (61..=62).contains(&by),
+                    "{sp:?} {anim:?} frame {f} bottom={by} (expected 61..=62)"
+                );
+            }
+        }
+    }
+
+    // Verify jump phase mapping
+    assert_eq!(jump_phase_frame(-200.0, true, 1.58, true), 0);
+    assert_eq!(jump_phase_frame(-180.0, false, 1.40, true), 1);
+    assert_eq!(jump_phase_frame(10.0, false, 1.20, true), 2);
+    assert_eq!(jump_phase_frame(200.0, false, 0.90, true), 3);
+
+    // Verify has_baked_fx suppresses duplicate Zzz and Heart particles
+    let bounds = VirtualBounds::from_local_size(800.0, 600.0, 0.0);
+    let mut world = PetWorld::new(PhysicsConfig::default(), 5);
+    let pid = world.spawn_pet(
+        "Bunny".to_string(),
+        SpeciesId::Bunny,
+        "classic_white".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+    let mut out = Vec::new();
+    {
+        let pet = world.get_pet_mut(pid).unwrap();
+        pet.has_baked_fx = true;
+        fsm::trigger_pet(pet, 2.0, &mut out);
+        assert!(!out.iter().any(|p| p.kind == ParticleKind::Heart));
+        fsm::trigger_sleep(pet);
+    }
+    world.step(0.05, &bounds, None);
+    assert!(
+        !world.particles.iter().any(|p| p.kind == ParticleKind::Zzz),
+        "Baked FX skin must not spawn duplicate Zzz particles"
+    );
 
     let _ = fs::remove_dir_all(&dir);
 }

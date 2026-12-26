@@ -246,6 +246,7 @@ pub struct Pet {
     pub particle_cooldown: f32,
     pub greeting_cooldown: f32,
     pub look_cooldown: f32,
+    pub has_baked_fx: bool,
 }
 
 impl Pet {
@@ -283,6 +284,7 @@ impl Pet {
             particle_cooldown: 0.0,
             greeting_cooldown: 0.0,
             look_cooldown: 2.5,
+            has_baked_fx: false,
         }
     }
 

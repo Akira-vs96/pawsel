@@ -76,6 +76,28 @@ pub fn render_overlay(
                     );
                 }
 
+                let skin = assets.get_skin(&pet.skin_id);
+                let has_4_jump = skin.clip(crate::assets::AnimationKind::Jump).frames >= 4;
+                let (anim, forced_frame) = match pet.state {
+                    crate::sim::PetState::Jump if has_4_jump => (
+                        crate::assets::AnimationKind::Jump,
+                        Some(sprite_render::jump_phase_frame(
+                            pet.vy,
+                            pet.on_ground,
+                            pet.state_timer,
+                            true,
+                        )),
+                    ),
+                    crate::sim::PetState::Play if !pet.on_ground && has_4_jump => (
+                        crate::assets::AnimationKind::Jump,
+                        Some(sprite_render::jump_phase_frame(pet.vy, false, 0.0, false)),
+                    ),
+                    crate::sim::PetState::Dragged | crate::sim::PetState::Fall if has_4_jump => {
+                        (crate::assets::AnimationKind::Jump, Some(2))
+                    }
+                    _ => (pet.state.animation(), None),
+                };
+
                 sprite_render::draw_pet_with_accessory(
                     painter,
                     base_rect,
@@ -85,10 +107,11 @@ pub fn render_overlay(
                     &pet.species,
                     &pet.skin_id,
                     pet.accessory,
-                    pet.state.animation(),
+                    anim,
                     pet.facing,
                     pet.anim_time,
                     pet.squash,
+                    forced_frame,
                     false,
                 );
             }

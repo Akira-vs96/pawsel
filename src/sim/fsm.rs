@@ -10,15 +10,17 @@ pub fn trigger_pet(pet: &mut Pet, scale: f32, out: &mut Vec<Particle>) {
     pet.idle_elapsed = 0.0;
     pet.squash = 0.86;
     let size = pet.pixel_size(scale);
-    out.push(Particle {
-        x: pet.x + size * 0.5,
-        y: pet.y + size * 0.15,
-        vx: 0.0,
-        vy: -36.0,
-        age: 0.0,
-        lifetime: 1.25,
-        kind: ParticleKind::Heart,
-    });
+    if !pet.has_baked_fx {
+        out.push(Particle {
+            x: pet.x + size * 0.5,
+            y: pet.y + size * 0.15,
+            vx: 0.0,
+            vy: -36.0,
+            age: 0.0,
+            lifetime: 1.25,
+            kind: ParticleKind::Heart,
+        });
+    }
     out.push(Particle {
         x: pet.x + size * 0.5,
         y: pet.y - 4.0,
@@ -261,7 +263,7 @@ pub fn step_pet_fsm(
         }
         PetState::Sleep => {
             pet.vx = 0.0;
-            if pet.particle_cooldown <= 0.0 {
+            if !pet.has_baked_fx && pet.particle_cooldown <= 0.0 {
                 pet.particle_cooldown = 1.2;
                 out.push(Particle {
                     x: pet.x + size * 0.72,
@@ -281,7 +283,7 @@ pub fn step_pet_fsm(
         }
         PetState::Petting => {
             pet.vx = 0.0;
-            if pet.particle_cooldown <= 0.0 {
+            if !pet.has_baked_fx && pet.particle_cooldown <= 0.0 {
                 pet.particle_cooldown = 0.5;
                 out.push(Particle {
                     x: pet.x + size * rng.range_f32(0.25, 0.75),
