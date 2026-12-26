@@ -10,7 +10,9 @@ use eframe::egui::ViewportBuilder;
 use pawsel::app::{self, AppOptions, PawselApp};
 use pawsel::assets::pixel_art;
 use pawsel::config::AppConfig;
-use pawsel::platform::{self, SessionBackend};
+use pawsel::platform;
+#[cfg(target_os = "linux")]
+use pawsel::platform::SessionBackend;
 
 fn print_help() {
     println!(
@@ -88,7 +90,7 @@ fn main() -> eframe::Result<()> {
         i += 1;
     }
 
-    let backend = platform::detect_session_backend(force_wayland);
+    let _backend = platform::detect_session_backend(force_wayland);
     let monitors = platform::list_monitors();
     let cfg = AppConfig::load_or_default(&AppConfig::default_config_path());
     let bounds = app::compute_target_bounds(&monitors, &cfg);
@@ -111,7 +113,7 @@ fn main() -> eframe::Result<()> {
 
     // On Wayland+X11 hybrid desktops, default to XWayland for accurate always-on-top & XFixes click-through.
     #[cfg(target_os = "linux")]
-    if matches!(backend, SessionBackend::XWayland | SessionBackend::X11)
+    if matches!(_backend, SessionBackend::XWayland | SessionBackend::X11)
         && std::env::var_os("WINIT_UNIX_BACKEND").is_none()
         && std::env::var_os("DISPLAY").is_some()
     {
