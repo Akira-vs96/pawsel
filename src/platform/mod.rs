@@ -159,7 +159,7 @@ pub struct ClickThroughController {
     inner: windows::Win32OverlayHelper,
     last_rects: Vec<(i32, i32, i32, i32)>,
     last_full: bool,
-    #[cfg(target_os = "windows")]
+    last_vp_size: (i32, i32),
     last_passthrough: Option<bool>,
 }
 
@@ -178,8 +178,23 @@ impl ClickThroughController {
             inner: windows::Win32OverlayHelper::new(),
             last_rects: Vec::new(),
             last_full: false,
-            #[cfg(target_os = "windows")]
+            last_vp_size: (0, 0),
             last_passthrough: None,
+        }
+    }
+
+    pub fn click_through_active(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            self.inner.is_shape_active() || self.last_passthrough == Some(true)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.last_passthrough.is_some()
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            false
         }
     }
 
@@ -206,10 +221,15 @@ impl ClickThroughController {
         handle: RawWindowHandle,
         rects_logical: &[RectF],
         pixels_per_point: f32,
+        viewport_size_logical: (f32, f32),
         full_window_interactive: bool,
         cursor_local_logical: Option<(f32, f32)>,
     ) -> Option<bool> {
         let scale = pixels_per_point.max(0.5);
+        let vp_q = (
+            (viewport_size_logical.0 * scale).round() as i32,
+            (viewport_size_logical.1 * scale).round() as i32,
+        );
         let quantized: Vec<(i32, i32, i32, i32)> = rects_logical
             .iter()
             .map(|r| {
@@ -225,7 +245,10 @@ impl ClickThroughController {
         #[cfg(target_os = "linux")]
         {
             let _ = cursor_local_logical;
-            if self.last_full == full_window_interactive && self.last_rects == quantized {
+            if self.last_full == full_window_interactive
+                && self.last_vp_size == vp_q
+                && self.last_rects == quantized
+            {
                 return None;
             }
             if self
@@ -233,13 +256,27 @@ impl ClickThroughController {
                 .set_input_shape(handle, &quantized, full_window_interactive)
             {
                 self.last_full = full_window_interactive;
+                self.last_vp_size = vp_q;
                 self.last_rects = quantized;
+                None
+            } else {
+                // Native Wayland fallback: pass clicks through so the Manager & desktop remain usable.
+                let desired_passthrough = !full_window_interactive;
+                if self.last_passthrough == Some(desired_passthrough) {
+                    None
+                } else {
+                    self.last_passthrough = Some(desired_passthrough);
+                    log::info!(
+                        "Wayland native fallback: setting MousePassthrough={desired_passthrough}"
+                    );
+                    Some(desired_passthrough)
+                }
             }
-            None
         }
         #[cfg(target_os = "windows")]
         {
             self.last_full = full_window_interactive;
+            self.last_vp_size = vp_q;
             self.last_rects = quantized;
             let desired_passthrough = if full_window_interactive {
                 false

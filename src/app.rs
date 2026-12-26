@@ -19,6 +19,7 @@ pub struct AppOptions {
     pub open_manager: bool,
     pub force_wayland: bool,
     pub smoke_test_secs: Option<u64>,
+    pub backend: SessionBackend,
 }
 
 pub struct PawselApp {
@@ -56,7 +57,7 @@ impl PawselApp {
         let assets = AssetManager::new(custom_dir.clone());
         let watcher = AssetWatcher::start(&custom_dir);
 
-        let backend = platform::detect_session_backend(opts.force_wayland);
+        let backend = opts.backend;
         let monitors = platform::list_monitors();
         let bounds = compute_target_bounds(&monitors, &config);
 
@@ -477,12 +478,17 @@ impl PawselApp {
 
         let full_interactive = self.overlay_interaction.dragging_pet.is_some();
         let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
+        let vp_size = ctx.input(|i| i.viewport_rect().size());
         let ppp = ctx.pixels_per_point();
 
-        if let Some(passthrough) =
-            self.click_through
-                .sync_input_regions(handle, &rects, ppp, full_interactive, cursor)
-        {
+        if let Some(passthrough) = self.click_through.sync_input_regions(
+            handle,
+            &rects,
+            ppp,
+            (vp_size.x, vp_size.y),
+            full_interactive,
+            cursor,
+        ) {
             ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(passthrough));
         }
     }
@@ -503,13 +509,20 @@ impl eframe::App for PawselApp {
             && self.started_at.elapsed() >= Duration::from_secs(secs)
         {
             log::info!(
-                "Smoke test completed cleanly after {secs}s | pets={} | particles={} | backend={}",
+                "Smoke test completed cleanly after {secs}s | pets={} | particles={} | backend={} | click_through_active={} | manager_open={}",
                 self.world.pets.len(),
                 self.world.particles.len(),
-                self.backend.display_name()
+                self.backend.display_name(),
+                self.click_through.click_through_active(),
+                self.show_manager
             );
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             return;
+        }
+
+        // Ctrl+Q cleanly quits from either viewport
+        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Q)) {
+            self.should_quit = true;
         }
 
         self.handle_tray_actions();
@@ -559,6 +572,9 @@ impl eframe::App for PawselApp {
                 if vctx.input(|i| i.viewport().close_requested()) {
                     close_requested = true;
                 }
+                if vctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Q)) {
+                    self.should_quit = true;
+                }
                 pending_actions = manager::render_manager(
                     mgr_ui,
                     &mut self.manager_state,
@@ -582,6 +598,11 @@ impl eframe::App for PawselApp {
                 }
             }
             self.handle_manager_actions(pending_actions);
+            if self.should_quit {
+                self.persist_config();
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
         }
 
         // Efficient frame pacing: 30 FPS when calm, 60 FPS when dragging/interacting

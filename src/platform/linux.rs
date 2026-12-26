@@ -4,9 +4,10 @@ use std::path::PathBuf;
 use raw_window_handle::RawWindowHandle;
 use x11rb::connection::Connection;
 use x11rb::protocol::randr;
-use x11rb::protocol::shape::SK;
-use x11rb::protocol::xfixes::{self, ConnectionExt as XFixesExt};
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as XProtoExt, PropMode, Rectangle, Window};
+use x11rb::protocol::shape::{self, SK};
+use x11rb::protocol::xproto::{
+    AtomEnum, ClipOrdering, ConnectionExt as XProtoExt, PropMode, Rectangle, Window,
+};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as WrapperExt;
 
@@ -131,15 +132,17 @@ pub fn global_cursor_pos() -> Option<(f32, f32)> {
 
 pub struct X11OverlayHelper {
     conn: Option<RustConnection>,
-    xfixes_ready: bool,
+    shape_ready: bool,
+    shape_active: bool,
     hints_applied: bool,
+    logged_shape: bool,
 }
 
 impl X11OverlayHelper {
     pub fn new() -> Self {
-        let (conn, xfixes_ready) = match x11rb::connect(None) {
+        let (conn, shape_ready) = match x11rb::connect(None) {
             Ok((c, _)) => {
-                let ok = xfixes::query_version(&c, 5, 0)
+                let ok = shape::query_version(&c)
                     .ok()
                     .and_then(|cookie| cookie.reply().ok())
                     .is_some();
@@ -152,30 +155,33 @@ impl X11OverlayHelper {
         };
         Self {
             conn,
-            xfixes_ready,
+            shape_ready,
+            shape_active: false,
             hints_applied: false,
+            logged_shape: false,
         }
+    }
+
+    pub fn is_shape_active(&self) -> bool {
+        self.shape_active
     }
 
     pub fn apply_ewmh_hints(&mut self, handle: RawWindowHandle, always_on_top: bool) {
         if self.hints_applied {
             return;
         }
-        let RawWindowHandle::Xlib(h) = handle else {
+        let Some(win) = extract_x11_window(handle) else {
             return;
         };
         let Some(conn) = &self.conn else {
             return;
         };
-        let win = h.window as Window;
 
         let atom_state = intern(conn, b"_NET_WM_STATE");
         let atom_skip_taskbar = intern(conn, b"_NET_WM_STATE_SKIP_TASKBAR");
         let atom_skip_pager = intern(conn, b"_NET_WM_STATE_SKIP_PAGER");
         let atom_sticky = intern(conn, b"_NET_WM_STATE_STICKY");
         let atom_above = intern(conn, b"_NET_WM_STATE_ABOVE");
-        let atom_type = intern(conn, b"_NET_WM_WINDOW_TYPE");
-        let atom_dock = intern(conn, b"_NET_WM_WINDOW_TYPE_UTILITY");
 
         if let (Some(state), Some(skip_tb), Some(skip_pg), Some(sticky), Some(above)) = (
             atom_state,
@@ -191,10 +197,6 @@ impl X11OverlayHelper {
             let _ = conn.change_property32(PropMode::REPLACE, win, state, AtomEnum::ATOM, &props);
         }
 
-        if let (Some(ty), Some(dock)) = (atom_type, atom_dock) {
-            let _ = conn.change_property32(PropMode::REPLACE, win, ty, AtomEnum::ATOM, &[dock]);
-        }
-
         let _ = conn.flush();
         self.hints_applied = true;
     }
@@ -205,27 +207,22 @@ impl X11OverlayHelper {
         rects: &[(i32, i32, i32, i32)],
         full_window: bool,
     ) -> bool {
-        let RawWindowHandle::Xlib(h) = handle else {
+        let Some(win) = extract_x11_window(handle) else {
             return false;
         };
-        if !self.xfixes_ready {
+        if !self.shape_ready {
             return false;
         }
         let Some(conn) = &self.conn else {
             return false;
         };
-        let win = h.window as Window;
 
         if full_window {
-            // 0 = None resets the input shape so the entire window accepts input
-            let res = conn.xfixes_set_window_shape_region(win, SK::INPUT, 0, 0, 0u32);
+            // Reset SHAPE::INPUT mask to 0 (None) so the entire window accepts input during drag.
+            let res = shape::mask(conn, shape::SO::SET, SK::INPUT, win, 0, 0, 0u32);
             let _ = conn.flush();
             return res.is_ok();
         }
-
-        let Ok(region) = conn.generate_id() else {
-            return false;
-        };
 
         let x_rects: Vec<Rectangle> = rects
             .iter()
@@ -237,15 +234,38 @@ impl X11OverlayHelper {
             })
             .collect();
 
-        if conn.xfixes_create_region(region, &x_rects).is_err() {
-            return false;
-        }
-        let ok = conn
-            .xfixes_set_window_shape_region(win, SK::INPUT, 0, 0, region)
-            .is_ok();
-        let _ = conn.xfixes_destroy_region(region);
+        let ok = shape::rectangles(
+            conn,
+            shape::SO::SET,
+            SK::INPUT,
+            ClipOrdering::UNSORTED,
+            win,
+            0,
+            0,
+            &x_rects,
+        )
+        .is_ok();
         let _ = conn.flush();
+        if ok {
+            self.shape_active = true;
+            if !self.logged_shape {
+                log::info!(
+                    "Applied X11 SHAPE input region | window=0x{win:x} | rects={} | first={:?}",
+                    x_rects.len(),
+                    x_rects.first()
+                );
+                self.logged_shape = true;
+            }
+        }
         ok
+    }
+}
+
+fn extract_x11_window(handle: RawWindowHandle) -> Option<Window> {
+    match handle {
+        RawWindowHandle::Xlib(h) => Some(h.window as Window),
+        RawWindowHandle::Xcb(h) => Some(h.window.get()),
+        _ => None,
     }
 }
 

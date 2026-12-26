@@ -11,8 +11,6 @@ use pawsel::app::{self, AppOptions, PawselApp};
 use pawsel::assets::pixel_art;
 use pawsel::config::AppConfig;
 use pawsel::platform;
-#[cfg(target_os = "linux")]
-use pawsel::platform::SessionBackend;
 
 fn print_help() {
     println!(
@@ -34,7 +32,8 @@ fn print_help() {
 }
 
 fn main() -> eframe::Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info,zbus=warn"))
+        .init();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut assets_dir: Option<PathBuf> = None;
@@ -90,7 +89,7 @@ fn main() -> eframe::Result<()> {
         i += 1;
     }
 
-    let _backend = platform::detect_session_backend(force_wayland);
+    let backend = platform::detect_session_backend(force_wayland);
     let monitors = platform::list_monitors();
     let cfg = AppConfig::load_or_default(&AppConfig::default_config_path());
     let bounds = app::compute_target_bounds(&monitors, &cfg);
@@ -111,14 +110,16 @@ fn main() -> eframe::Result<()> {
         height: 64,
     });
 
-    // On Wayland+X11 hybrid desktops, default to XWayland for accurate always-on-top & XFixes click-through.
+    // winit 0.29+ removed WINIT_UNIX_BACKEND and always prefers WAYLAND_DISPLAY when set.
+    // On hybrid Wayland+X11 desktops, unset WAYLAND_DISPLAY/WAYLAND_SOCKET before creating
+    // the event loop so winit runs on XWayland with reliable always-on-top & SHAPE click-through.
     #[cfg(target_os = "linux")]
-    if matches!(_backend, SessionBackend::XWayland | SessionBackend::X11)
-        && std::env::var_os("WINIT_UNIX_BACKEND").is_none()
+    if backend == pawsel::platform::SessionBackend::XWayland
         && std::env::var_os("DISPLAY").is_some()
     {
         unsafe {
-            std::env::set_var("WINIT_UNIX_BACKEND", "x11");
+            std::env::remove_var("WAYLAND_DISPLAY");
+            std::env::remove_var("WAYLAND_SOCKET");
         }
     }
 
@@ -132,6 +133,7 @@ fn main() -> eframe::Result<()> {
         open_manager,
         force_wayland,
         smoke_test_secs,
+        backend,
     };
 
     eframe::run_native(
