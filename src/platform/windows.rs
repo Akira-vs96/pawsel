@@ -87,40 +87,48 @@ pub fn global_cursor_pos() -> Option<(f32, f32)> {
 
 pub struct Win32OverlayHelper {
     styled: bool,
+    last_always_on_top: Option<bool>,
 }
 
 impl Win32OverlayHelper {
     pub fn new() -> Self {
-        Self { styled: false }
+        Self {
+            styled: false,
+            last_always_on_top: None,
+        }
     }
 
     pub fn apply_window_styles(&mut self, handle: RawWindowHandle, always_on_top: bool) {
-        if self.styled {
-            return;
-        }
         let RawWindowHandle::Win32(h) = handle else {
             return;
         };
         let hwnd = h.hwnd.get() as HWND;
-        unsafe {
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW as isize);
-            let z = if always_on_top {
-                HWND_TOPMOST
-            } else {
-                HWND_NOTOPMOST
-            };
-            SetWindowPos(
-                hwnd,
-                z,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
+        if !self.styled {
+            unsafe {
+                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | WS_EX_TOOLWINDOW as isize);
+            }
+            self.styled = true;
         }
-        self.styled = true;
+        if self.last_always_on_top != Some(always_on_top) {
+            unsafe {
+                let z = if always_on_top {
+                    HWND_TOPMOST
+                } else {
+                    HWND_NOTOPMOST
+                };
+                SetWindowPos(
+                    hwnd,
+                    z,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                );
+            }
+            self.last_always_on_top = Some(always_on_top);
+        }
     }
 
     pub fn window_origin_physical(&self, handle: RawWindowHandle) -> Option<(f32, f32)> {

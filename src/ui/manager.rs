@@ -45,6 +45,8 @@ pub enum ManagerAction {
     ResetPhysicsDefaults,
     ExportSkinToCustom(String),
     TogglePause,
+    TogglePetsVisible,
+    SetAlwaysOnTop(bool),
     QuitApp,
 }
 
@@ -94,6 +96,7 @@ pub fn render_manager(
     monitors: &[MonitorRect],
     backend: SessionBackend,
     tray_available: bool,
+    pets_visible: bool,
     dt: f32,
 ) -> Vec<ManagerAction> {
     let ctx = root_ui.ctx().clone();
@@ -200,6 +203,14 @@ pub fn render_manager(
                 if ui.add(pause_btn).clicked() {
                     actions.push(ManagerAction::TogglePause);
                 }
+                ui.add_space(6.0);
+                let vis_label = if pets_visible { "Hide Pet" } else { "Show Pet" };
+                let vis_btn = egui::Button::new(RichText::new(vis_label).size(12.5))
+                    .fill(theme::BG_CARD)
+                    .min_size(Vec2::new(ui.available_width(), 30.0));
+                if ui.add(vis_btn).clicked() {
+                    actions.push(ManagerAction::TogglePetsVisible);
+                }
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!("Active Pets: {}", world.pets.len()))
@@ -252,6 +263,7 @@ pub fn render_manager(
                     world,
                     assets,
                     skin_textures,
+                    pets_visible,
                     &mut actions,
                 ),
                 ManagerTab::Skins => render_skins(
@@ -281,6 +293,7 @@ pub fn render_manager(
     actions
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_choose_pet(
     ui: &mut egui::Ui,
     state: &mut ManagerState,
@@ -288,6 +301,7 @@ fn render_choose_pet(
     world: &PetWorld,
     assets: &AssetManager,
     skin_textures: &HashMap<String, (u64, TextureHandle)>,
+    pets_visible: bool,
     actions: &mut Vec<ManagerAction>,
 ) {
     ui.heading(RichText::new("Select Pet Species").size(20.0).strong());
@@ -415,10 +429,14 @@ fn render_choose_pet(
                         actions.push(ManagerAction::SaveConfig);
                     }
                     if ui
-                        .checkbox(&mut config.system.always_on_top, "Always on Top")
+                        .checkbox(&mut config.system.always_on_top, "Pet Always on Top")
                         .changed()
                     {
-                        actions.push(ManagerAction::SaveConfig);
+                        actions.push(ManagerAction::SetAlwaysOnTop(config.system.always_on_top));
+                    }
+                    let mut vis = pets_visible;
+                    if ui.checkbox(&mut vis, "Show Pet on Desktop").changed() {
+                        actions.push(ManagerAction::TogglePetsVisible);
                     }
                     ui.add_space(6.0);
                     let px = (FRAME_SIZE as f32 * config.physics.scale).round() as i32;

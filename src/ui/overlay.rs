@@ -16,6 +16,8 @@ pub enum OverlayAction {
     Sleep(PetId),
     Play(PetId),
     PickUp(PetId),
+    ToggleAlwaysOnTop,
+    HidePets,
     Remove(PetId),
     OpenSettings,
     Quit,
@@ -42,6 +44,7 @@ pub fn render_overlay(
     skin_textures: &HashMap<String, (u64, TextureHandle)>,
     accessory_textures: &HashMap<AccessoryId, TextureHandle>,
     interaction: &mut OverlayInteraction,
+    always_on_top: bool,
     dt: f32,
 ) -> Vec<OverlayAction> {
     let ctx = root_ui.ctx().clone();
@@ -274,8 +277,8 @@ pub fn render_overlay(
                 };
                 let pet_name = pet.name.clone();
                 let food_label = pet.species.food_label();
-                let menu_w = 178.0;
-                let menu_h = 258.0;
+                let menu_w = 186.0;
+                let menu_h = 316.0;
                 let clamped_x = anchor.x.clamp(
                     screen.left() + 8.0,
                     (screen.right() - menu_w - 8.0).max(screen.left() + 8.0),
@@ -311,12 +314,19 @@ pub fn render_overlay(
                                 );
                                 ui.separator();
 
+                                let top_label = if always_on_top {
+                                    "Always on Top: ON"
+                                } else {
+                                    "Always on Top: OFF"
+                                };
                                 let entries: Vec<(String, OverlayAction)> = vec![
                                     ("Pet".to_string(), OverlayAction::Pet(pid)),
                                     (format!("Feed ({food_label})"), OverlayAction::Feed(pid)),
                                     ("Sleep".to_string(), OverlayAction::Sleep(pid)),
                                     ("Pick Up / Toss".to_string(), OverlayAction::PickUp(pid)),
                                     ("Play".to_string(), OverlayAction::Play(pid)),
+                                    (top_label.to_string(), OverlayAction::ToggleAlwaysOnTop),
+                                    ("Hide Pet".to_string(), OverlayAction::HidePets),
                                     ("Settings".to_string(), OverlayAction::OpenSettings),
                                     ("Remove Pet".to_string(), OverlayAction::Remove(pid)),
                                     ("Quit Pawsel".to_string(), OverlayAction::Quit),

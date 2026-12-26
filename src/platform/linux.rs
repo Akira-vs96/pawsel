@@ -6,10 +6,10 @@ use x11rb::connection::Connection;
 use x11rb::protocol::randr;
 use x11rb::protocol::shape::{self, SK};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClipOrdering, ConnectionExt as XProtoExt, PropMode, Rectangle, Window,
+    AtomEnum, ClientMessageEvent, ClipOrdering, ConnectionExt as XProtoExt, EventMask, Rectangle,
+    Window,
 };
 use x11rb::rust_connection::RustConnection;
-use x11rb::wrapper::ConnectionExt as WrapperExt;
 
 use crate::sim::MonitorRect;
 
@@ -132,32 +132,37 @@ pub fn global_cursor_pos() -> Option<(f32, f32)> {
 
 pub struct X11OverlayHelper {
     conn: Option<RustConnection>,
+    root: Window,
     shape_ready: bool,
     shape_active: bool,
     hints_applied: bool,
+    last_always_on_top: Option<bool>,
     logged_shape: bool,
 }
 
 impl X11OverlayHelper {
     pub fn new() -> Self {
-        let (conn, shape_ready) = match x11rb::connect(None) {
-            Ok((c, _)) => {
+        let (conn, root, shape_ready) = match x11rb::connect(None) {
+            Ok((c, screen_num)) => {
+                let root = c.setup().roots[screen_num].root;
                 let ok = shape::query_version(&c)
                     .ok()
                     .and_then(|cookie| cookie.reply().ok())
                     .is_some();
-                (Some(c), ok)
+                (Some(c), root, ok)
             }
             Err(err) => {
                 log::warn!("X11 helper unavailable (likely Wayland-native session): {err}");
-                (None, false)
+                (None, 0, false)
             }
         };
         Self {
             conn,
+            root,
             shape_ready,
             shape_active: false,
             hints_applied: false,
+            last_always_on_top: None,
             logged_shape: false,
         }
     }
@@ -167,38 +172,52 @@ impl X11OverlayHelper {
     }
 
     pub fn apply_ewmh_hints(&mut self, handle: RawWindowHandle, always_on_top: bool) {
-        if self.hints_applied {
-            return;
-        }
         let Some(win) = extract_x11_window(handle) else {
             return;
         };
         let Some(conn) = &self.conn else {
             return;
         };
+        let root = self.root;
+        let Some(atom_state) = intern(conn, b"_NET_WM_STATE") else {
+            return;
+        };
 
-        let atom_state = intern(conn, b"_NET_WM_STATE");
-        let atom_skip_taskbar = intern(conn, b"_NET_WM_STATE_SKIP_TASKBAR");
-        let atom_skip_pager = intern(conn, b"_NET_WM_STATE_SKIP_PAGER");
-        let atom_sticky = intern(conn, b"_NET_WM_STATE_STICKY");
-        let atom_above = intern(conn, b"_NET_WM_STATE_ABOVE");
-
-        if let (Some(state), Some(skip_tb), Some(skip_pg), Some(sticky), Some(above)) = (
-            atom_state,
-            atom_skip_taskbar,
-            atom_skip_pager,
-            atom_sticky,
-            atom_above,
-        ) {
-            let mut props = vec![skip_tb, skip_pg, sticky];
-            if always_on_top {
-                props.push(above);
+        if !self.hints_applied {
+            // Add SKIP_TASKBAR & SKIP_PAGER
+            if let (Some(skip_tb), Some(skip_pg)) = (
+                intern(conn, b"_NET_WM_STATE_SKIP_TASKBAR"),
+                intern(conn, b"_NET_WM_STATE_SKIP_PAGER"),
+            ) {
+                send_ewmh_client_message(conn, root, win, atom_state, [1, skip_tb, skip_pg, 2, 0]);
             }
-            let _ = conn.change_property32(PropMode::REPLACE, win, state, AtomEnum::ATOM, &props);
+            // Add STICKY (all virtual desktops)
+            if let Some(sticky) = intern(conn, b"_NET_WM_STATE_STICKY") {
+                send_ewmh_client_message(conn, root, win, atom_state, [1, sticky, 0, 2, 0]);
+            }
+            // Remove MAXIMIZED_HORZ & MAXIMIZED_VERT so Mutter keeps it in the floating above layer
+            if let (Some(max_h), Some(max_v)) = (
+                intern(conn, b"_NET_WM_STATE_MAXIMIZED_HORZ"),
+                intern(conn, b"_NET_WM_STATE_MAXIMIZED_VERT"),
+            ) {
+                send_ewmh_client_message(conn, root, win, atom_state, [0, max_h, max_v, 2, 0]);
+            }
+            // Pin to ALL virtual workspaces (0xFFFFFFFF)
+            if let Some(atom_desktop) = intern(conn, b"_NET_WM_DESKTOP") {
+                send_ewmh_client_message(conn, root, win, atom_desktop, [0xFFFF_FFFF, 2, 0, 0, 0]);
+            }
+            self.hints_applied = true;
+        }
+
+        if self.last_always_on_top != Some(always_on_top)
+            && let Some(above) = intern(conn, b"_NET_WM_STATE_ABOVE")
+        {
+            let action = if always_on_top { 1 } else { 0 };
+            send_ewmh_client_message(conn, root, win, atom_state, [action, above, 0, 2, 0]);
+            self.last_always_on_top = Some(always_on_top);
         }
 
         let _ = conn.flush();
-        self.hints_applied = true;
     }
 
     pub fn set_input_shape(
@@ -259,6 +278,22 @@ impl X11OverlayHelper {
         }
         ok
     }
+}
+
+fn send_ewmh_client_message(
+    conn: &RustConnection,
+    root: Window,
+    win: Window,
+    msg_type: u32,
+    data: [u32; 5],
+) {
+    let event = ClientMessageEvent::new(32, win, msg_type, data);
+    let _ = conn.send_event(
+        false,
+        root,
+        EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+        event,
+    );
 }
 
 fn extract_x11_window(handle: RawWindowHandle) -> Option<Window> {

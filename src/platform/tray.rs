@@ -7,6 +7,7 @@ use crate::assets::pixel_art;
 pub enum TrayAction {
     OpenManager,
     SpawnPet,
+    TogglePetsVisible,
     PetAll,
     FeedAll,
     SleepAll,
@@ -18,6 +19,7 @@ pub struct TrayController {
     _tray: Option<TrayIcon>,
     id_open: String,
     id_spawn: String,
+    id_toggle_visible: String,
     id_pet_all: String,
     id_feed_all: String,
     id_sleep_all: String,
@@ -33,6 +35,7 @@ impl TrayController {
 
         let item_open = MenuItem::new("Open Customizer", true, None);
         let item_spawn = MenuItem::new("Spawn New Pet", true, None);
+        let item_toggle_visible = MenuItem::new("Show / Hide Pets", true, None);
         let item_pet_all = MenuItem::new("Pet All", true, None);
         let item_feed_all = MenuItem::new("Feed All", true, None);
         let item_sleep_all = MenuItem::new("Sleep All", true, None);
@@ -41,6 +44,7 @@ impl TrayController {
 
         let id_open = item_open.id().0.clone();
         let id_spawn = item_spawn.id().0.clone();
+        let id_toggle_visible = item_toggle_visible.id().0.clone();
         let id_pet_all = item_pet_all.id().0.clone();
         let id_feed_all = item_feed_all.id().0.clone();
         let id_sleep_all = item_sleep_all.id().0.clone();
@@ -50,6 +54,7 @@ impl TrayController {
         let menu = Menu::new();
         let _ = menu.append(&item_open);
         let _ = menu.append(&item_spawn);
+        let _ = menu.append(&item_toggle_visible);
         let _ = menu.append(&PredefinedMenuItem::separator());
         let _ = menu.append(&item_pet_all);
         let _ = menu.append(&item_feed_all);
@@ -82,6 +87,7 @@ impl TrayController {
             _tray: tray,
             id_open,
             id_spawn,
+            id_toggle_visible,
             id_pet_all,
             id_feed_all,
             id_sleep_all,
@@ -99,6 +105,8 @@ impl TrayController {
             Some(TrayAction::OpenManager)
         } else if id == self.id_spawn {
             Some(TrayAction::SpawnPet)
+        } else if id == self.id_toggle_visible {
+            Some(TrayAction::TogglePetsVisible)
         } else if id == self.id_pet_all {
             Some(TrayAction::PetAll)
         } else if id == self.id_feed_all {

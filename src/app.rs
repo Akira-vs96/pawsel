@@ -37,11 +37,12 @@ pub struct PawselApp {
     overlay_interaction: OverlayInteraction,
     manager_state: ManagerState,
     show_manager: bool,
+    pets_visible: bool,
+    last_always_on_top_cmd: Option<bool>,
     should_quit: bool,
     last_frame: Instant,
     started_at: Instant,
     smoke_test_secs: Option<u64>,
-    overlay_hints_applied: bool,
     last_window_bounds: Option<VirtualBounds>,
 }
 
@@ -108,11 +109,12 @@ impl PawselApp {
             overlay_interaction: OverlayInteraction::default(),
             manager_state: ManagerState::default(),
             show_manager,
+            pets_visible: true,
+            last_always_on_top_cmd: None,
             should_quit: false,
             last_frame: now,
             started_at: now,
             smoke_test_secs: opts.smoke_test_secs,
-            overlay_hints_applied: false,
             last_window_bounds: Some(bounds),
         }
     }
@@ -179,7 +181,11 @@ impl PawselApp {
                     let acc = self.manager_state.selected_accessory;
                     self.world
                         .spawn_pet(sp.display_name(), sp, skin, acc, &bounds);
+                    self.pets_visible = true;
                     self.persist_config();
+                }
+                TrayAction::TogglePetsVisible => {
+                    self.pets_visible = !self.pets_visible;
                 }
                 TrayAction::PetAll => {
                     let mut out = Vec::new();
@@ -270,6 +276,13 @@ impl PawselApp {
                         pet.on_ground = false;
                         pet.state = crate::sim::PetState::Fall;
                     }
+                }
+                OverlayAction::ToggleAlwaysOnTop => {
+                    self.config.system.always_on_top = !self.config.system.always_on_top;
+                    self.persist_config();
+                }
+                OverlayAction::HidePets => {
+                    self.pets_visible = false;
                 }
                 OverlayAction::Remove(id) => {
                     if self.world.pets.len() > 1 {
@@ -435,6 +448,13 @@ impl PawselApp {
                 ManagerAction::TogglePause => {
                     self.world.paused = !self.world.paused;
                 }
+                ManagerAction::TogglePetsVisible => {
+                    self.pets_visible = !self.pets_visible;
+                }
+                ManagerAction::SetAlwaysOnTop(enabled) => {
+                    self.config.system.always_on_top = enabled;
+                    self.persist_config();
+                }
                 ManagerAction::QuitApp => {
                     self.should_quit = true;
                 }
@@ -460,23 +480,34 @@ impl PawselApp {
             return;
         };
         let handle = wh.as_raw();
-        if !self.overlay_hints_applied {
-            self.click_through
-                .apply_window_hints(handle, self.config.system.always_on_top);
-            self.overlay_hints_applied = true;
+        let always_on_top = self.config.system.always_on_top;
+        if self.last_always_on_top_cmd != Some(always_on_top) {
+            let level = if always_on_top {
+                egui::WindowLevel::AlwaysOnTop
+            } else {
+                egui::WindowLevel::Normal
+            };
+            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+            self.last_always_on_top_cmd = Some(always_on_top);
         }
+        self.click_through.apply_window_hints(handle, always_on_top);
 
-        let mut rects: Vec<RectF> = self
-            .world
-            .pets
-            .iter()
-            .map(|p| p.hitbox(self.world.physics.scale).expand(4.0))
-            .collect();
-        if let Some(menu_r) = self.overlay_interaction.context_menu_rect {
-            rects.push(menu_r.expand(2.0));
-        }
+        let rects: Vec<RectF> = if self.pets_visible {
+            let mut r: Vec<RectF> = self
+                .world
+                .pets
+                .iter()
+                .map(|p| p.hitbox(self.world.physics.scale).expand(4.0))
+                .collect();
+            if let Some(menu_r) = self.overlay_interaction.context_menu_rect {
+                r.push(menu_r.expand(2.0));
+            }
+            r
+        } else {
+            Vec::new()
+        };
 
-        let full_interactive = self.overlay_interaction.dragging_pet.is_some();
+        let full_interactive = self.pets_visible && self.overlay_interaction.dragging_pet.is_some();
         let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
         let vp_size = ctx.input(|i| i.viewport_rect().size());
         let ppp = ctx.pixels_per_point();
@@ -542,16 +573,19 @@ impl eframe::App for PawselApp {
         let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
         self.world.step(dt, &local_bounds, cursor);
 
-        let overlay_actions = overlay::render_overlay(
-            ui,
-            &mut self.world,
-            &self.assets,
-            &self.skin_textures,
-            &self.accessory_textures,
-            &mut self.overlay_interaction,
-            dt,
-        );
-        self.handle_overlay_actions(overlay_actions);
+        if self.pets_visible {
+            let overlay_actions = overlay::render_overlay(
+                ui,
+                &mut self.world,
+                &self.assets,
+                &self.skin_textures,
+                &self.accessory_textures,
+                &mut self.overlay_interaction,
+                self.config.system.always_on_top,
+                dt,
+            );
+            self.handle_overlay_actions(overlay_actions);
+        }
         self.sync_click_through(&ctx, frame);
 
         // Secondary dark-themed Customization Manager viewport
@@ -586,6 +620,7 @@ impl eframe::App for PawselApp {
                     &self.monitors,
                     self.backend,
                     self.tray.available,
+                    self.pets_visible,
                     dt,
                 );
             });

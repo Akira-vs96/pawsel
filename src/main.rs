@@ -98,10 +98,13 @@ fn main() -> eframe::Result<()> {
         .with_title("Pawsel Overlay")
         .with_decorations(false)
         .with_transparent(true)
-        .with_always_on_top()
+        .with_resizable(false)
         .with_taskbar(false)
         .with_position([bounds.x, bounds.y])
         .with_inner_size([bounds.width.max(320.0), bounds.height.max(240.0)]);
+    if cfg.system.always_on_top {
+        viewport = viewport.with_always_on_top();
+    }
 
     let icon_img = pixel_art::generate_app_icon(64);
     viewport = viewport.with_icon(eframe::egui::IconData {
