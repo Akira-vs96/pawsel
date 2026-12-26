@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Pawsel
+GenericName=Desktop Pet Companion
+Comment=Lightweight cross-platform pixel-art desktop pet companion
+Exec=pawsel
+Icon=pawsel
+Terminal=false
+Categories=Utility;Game;
+StartupNotify=false
+Keywords=pet;desktop;pixel;companion;bunny;cat;

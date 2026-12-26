@@ -1,0 +1,366 @@
+use std::collections::HashMap;
+
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
+    Vec2,
+};
+
+use crate::assets::{AccessoryId, AssetManager};
+use crate::sim::{Facing, ParticleKind, PetId, PetWorld, RectF};
+use crate::ui::theme;
+
+#[derive(Debug, Clone)]
+pub enum OverlayAction {
+    Pet(PetId),
+    Feed(PetId),
+    Sleep(PetId),
+    Play(PetId),
+    PickUp(PetId),
+    Remove(PetId),
+    OpenSettings,
+    Quit,
+}
+
+#[derive(Default)]
+pub struct OverlayInteraction {
+    pub dragging_pet: Option<PetId>,
+    pub drag_start_pos: Option<Pos2>,
+    pub drag_moved: bool,
+    pub last_drag_pos: Option<(f32, f32)>,
+    pub drag_velocity: (f32, f32),
+    pub context_menu_pet: Option<PetId>,
+    pub context_menu_pos: Option<Pos2>,
+    pub context_menu_rect: Option<RectF>,
+    hover_pet_cooldown: f32,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_overlay(
+    root_ui: &mut egui::Ui,
+    world: &mut PetWorld,
+    assets: &AssetManager,
+    skin_textures: &HashMap<String, (u64, TextureHandle)>,
+    accessory_textures: &HashMap<AccessoryId, TextureHandle>,
+    interaction: &mut OverlayInteraction,
+    dt: f32,
+) -> Vec<OverlayAction> {
+    let ctx = root_ui.ctx().clone();
+    let mut actions = Vec::new();
+    interaction.hover_pet_cooldown = (interaction.hover_pet_cooldown - dt).max(0.0);
+
+    let panel_frame = egui::Frame::NONE.fill(Color32::TRANSPARENT);
+    egui::CentralPanel::default()
+        .frame(panel_frame)
+        .show(root_ui, |ui| {
+            let screen = ui.max_rect();
+            let painter = ui.painter();
+
+            // Draw pets with crisp nearest-neighbor scaling
+            for pet in &world.pets {
+                let skin = assets.get_skin(&pet.skin_id);
+                let size = pet.pixel_size(world.physics.scale);
+                let squashed_w = size * (2.0 - pet.squash).clamp(0.8, 1.25);
+                let squashed_h = size * pet.squash.clamp(0.75, 1.2);
+                let draw_x = pet.x + (size - squashed_w) * 0.5;
+                let draw_y = pet.y + (size - squashed_h);
+                let rect = Rect::from_min_size(
+                    Pos2::new(draw_x, draw_y),
+                    Vec2::new(squashed_w, squashed_h),
+                );
+
+                // Soft ground shadow
+                if pet.on_ground {
+                    let shadow_rect = Rect::from_center_size(
+                        Pos2::new(pet.x + size * 0.5, pet.y + size - 3.0),
+                        Vec2::new(size * 0.52, (size * 0.12).max(4.0)),
+                    );
+                    painter.rect_filled(
+                        shadow_rect,
+                        CornerRadius::same(8),
+                        Color32::from_rgba_unmultiplied(0, 0, 0, 75),
+                    );
+                }
+
+                let (mut uv0, mut uv1, _idx) = skin.frame_uv(pet.state.animation(), pet.anim_time);
+                // Sprite sheets face left by default; flip horizontally when facing right.
+                if pet.facing == Facing::Right {
+                    std::mem::swap(&mut uv0[0], &mut uv1[0]);
+                }
+                let uv_rect =
+                    Rect::from_min_max(Pos2::new(uv0[0], uv0[1]), Pos2::new(uv1[0], uv1[1]));
+
+                if let Some((_rev, tex)) = skin_textures.get(&skin.manifest.id) {
+                    painter.image(tex.id(), rect, uv_rect, Color32::WHITE);
+                }
+
+                // Draw accessory overlay when standing/walking/playing/petting
+                if pet.accessory != AccessoryId::None
+                    && !matches!(pet.state, crate::sim::PetState::Sleep)
+                    && let Some(acc_tex) = accessory_textures.get(&pet.accessory)
+                {
+                    let (au0, au1) = if pet.facing == Facing::Right {
+                        (1.0, 0.0)
+                    } else {
+                        (0.0, 1.0)
+                    };
+                    let acc_uv = Rect::from_min_max(Pos2::new(au0, 0.0), Pos2::new(au1, 1.0));
+                    painter.image(acc_tex.id(), rect, acc_uv, Color32::WHITE);
+                }
+            }
+
+            // Draw particles
+            for p in &world.particles {
+                let alpha = (1.0 - (p.age / p.lifetime).clamp(0.0, 1.0)) * 255.0;
+                let a = alpha as u8;
+                let pos = Pos2::new(p.x, p.y);
+                match &p.kind {
+                    ParticleKind::Heart => {
+                        draw_pixel_heart(
+                            painter,
+                            pos,
+                            Color32::from_rgba_unmultiplied(244, 114, 182, a),
+                        );
+                    }
+                    ParticleKind::Zzz => {
+                        painter.text(
+                            pos,
+                            Align2::CENTER_CENTER,
+                            "Zzz",
+                            FontId::monospace(12.0),
+                            Color32::from_rgba_unmultiplied(148, 197, 255, a),
+                        );
+                    }
+                    ParticleKind::Crumb(rgb) => {
+                        painter.rect_filled(
+                            Rect::from_center_size(pos, Vec2::splat(4.0)),
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(rgb[0], rgb[1], rgb[2], a),
+                        );
+                    }
+                    ParticleKind::Text(text) => {
+                        painter.text(
+                            Pos2::new(pos.x + 1.0, pos.y + 1.0),
+                            Align2::CENTER_CENTER,
+                            text,
+                            FontId::monospace(12.0),
+                            Color32::from_rgba_unmultiplied(12, 16, 24, a),
+                        );
+                        painter.text(
+                            pos,
+                            Align2::CENTER_CENTER,
+                            text,
+                            FontId::monospace(12.0),
+                            Color32::from_rgba_unmultiplied(252, 232, 138, a),
+                        );
+                    }
+                    ParticleKind::Ball => {
+                        painter.circle_filled(
+                            pos,
+                            7.0,
+                            Color32::from_rgba_unmultiplied(249, 115, 22, 245),
+                        );
+                        painter.circle_stroke(
+                            pos,
+                            7.0,
+                            Stroke::new(1.5, Color32::from_rgba_unmultiplied(32, 24, 24, 230)),
+                        );
+                    }
+                }
+            }
+
+            // Pointer interaction on pets
+            let pointer_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
+            let primary_pressed = ctx.input(|i| i.pointer.primary_pressed());
+            let primary_down = ctx.input(|i| i.pointer.primary_down());
+            let primary_released = ctx.input(|i| i.pointer.primary_released());
+            let secondary_pressed = ctx.input(|i| i.pointer.secondary_pressed());
+
+            if primary_pressed && let Some(pos) = pointer_pos {
+                let in_menu = interaction
+                    .context_menu_rect
+                    .is_some_and(|r| r.contains(pos.x, pos.y));
+                if !in_menu {
+                    interaction.context_menu_pet = None;
+                    interaction.context_menu_pos = None;
+                    if let Some(pid) = world.pick_pet_at(pos.x, pos.y) {
+                        interaction.dragging_pet = Some(pid);
+                        interaction.drag_start_pos = Some(pos);
+                        interaction.drag_moved = false;
+                        interaction.last_drag_pos = Some((pos.x, pos.y));
+                        interaction.drag_velocity = (0.0, 0.0);
+                    }
+                }
+            }
+
+            if secondary_pressed && let Some(pos) = pointer_pos {
+                if let Some(pid) = world.pick_pet_at(pos.x, pos.y) {
+                    interaction.context_menu_pet = Some(pid);
+                    interaction.context_menu_pos = Some(pos);
+                } else {
+                    interaction.context_menu_pet = None;
+                    interaction.context_menu_pos = None;
+                }
+            }
+
+            if primary_down && let (Some(pid), Some(pos)) = (interaction.dragging_pet, pointer_pos)
+            {
+                if let Some(start) = interaction.drag_start_pos
+                    && !interaction.drag_moved
+                    && pos.distance(start) > 5.0
+                {
+                    interaction.drag_moved = true;
+                    if world.physics.allow_grab_and_toss
+                        && let Some(pet) = world.get_pet_mut(pid)
+                    {
+                        crate::sim::fsm::begin_drag(pet, pos.x, pos.y);
+                    }
+                }
+
+                if interaction.drag_moved && world.physics.allow_grab_and_toss {
+                    if let Some((lx, ly)) = interaction.last_drag_pos
+                        && dt > 0.001
+                    {
+                        let vx = (pos.x - lx) / dt;
+                        let vy = (pos.y - ly) / dt;
+                        interaction.drag_velocity = (
+                            interaction.drag_velocity.0 * 0.55 + vx * 0.45,
+                            interaction.drag_velocity.1 * 0.55 + vy * 0.45,
+                        );
+                    }
+                    interaction.last_drag_pos = Some((pos.x, pos.y));
+                    if let Some(pet) = world.get_pet_mut(pid) {
+                        crate::sim::fsm::update_drag(pet, pos.x, pos.y);
+                    }
+                }
+            }
+
+            if primary_released && let Some(pid) = interaction.dragging_pet.take() {
+                if interaction.drag_moved && world.physics.allow_grab_and_toss {
+                    let (vx, vy) = interaction.drag_velocity;
+                    if let Some(pet) = world.get_pet_mut(pid) {
+                        crate::sim::fsm::end_drag(pet, vx, vy);
+                    }
+                } else {
+                    actions.push(OverlayAction::Pet(pid));
+                }
+                interaction.drag_start_pos = None;
+                interaction.drag_moved = false;
+                interaction.last_drag_pos = None;
+                interaction.drag_velocity = (0.0, 0.0);
+            }
+
+            // Gentle hover rubbing pets the animal
+            if interaction.dragging_pet.is_none()
+                && interaction.hover_pet_cooldown <= 0.0
+                && let Some(pos) = pointer_pos
+            {
+                let delta = ctx.input(|i| i.pointer.delta());
+                if delta.length() > 14.0
+                    && let Some(pid) = world.pick_pet_at(pos.x, pos.y)
+                {
+                    actions.push(OverlayAction::Pet(pid));
+                    interaction.hover_pet_cooldown = 1.6;
+                }
+            }
+
+            // Right-click pixel-styled context menu
+            if let (Some(pid), Some(anchor)) =
+                (interaction.context_menu_pet, interaction.context_menu_pos)
+            {
+                let Some(pet) = world.get_pet(pid) else {
+                    interaction.context_menu_pet = None;
+                    interaction.context_menu_rect = None;
+                    return;
+                };
+                let pet_name = pet.name.clone();
+                let food_label = pet.species.food_label();
+                let menu_w = 178.0;
+                let menu_h = 258.0;
+                let clamped_x = anchor.x.clamp(
+                    screen.left() + 8.0,
+                    (screen.right() - menu_w - 8.0).max(screen.left() + 8.0),
+                );
+                let clamped_y = anchor.y.clamp(
+                    screen.top() + 8.0,
+                    (screen.bottom() - menu_h - 8.0).max(screen.top() + 8.0),
+                );
+                let menu_pos = Pos2::new(clamped_x, clamped_y);
+                let menu_rect = Rect::from_min_size(menu_pos, Vec2::new(menu_w, menu_h));
+                interaction.context_menu_rect = Some(RectF {
+                    x: menu_rect.min.x,
+                    y: menu_rect.min.y,
+                    w: menu_rect.width(),
+                    h: menu_rect.height(),
+                });
+
+                egui::Area::new(egui::Id::unique("pawsel_pet_context_menu"))
+                    .fixed_pos(menu_pos)
+                    .order(egui::Order::Foreground)
+                    .show(&ctx, |ui| {
+                        egui::Frame::NONE
+                            .fill(Color32::from_rgba_unmultiplied(20, 26, 38, 248))
+                            .stroke(Stroke::new(1.5, theme::BORDER))
+                            .corner_radius(CornerRadius::same(10))
+                            .inner_margin(egui::Margin::same(8))
+                            .show(ui, |ui| {
+                                ui.set_min_width(menu_w - 18.0);
+                                ui.label(
+                                    egui::RichText::new(&pet_name)
+                                        .strong()
+                                        .color(theme::ACCENT_CYAN),
+                                );
+                                ui.separator();
+
+                                let entries: Vec<(String, OverlayAction)> = vec![
+                                    ("Pet".to_string(), OverlayAction::Pet(pid)),
+                                    (format!("Feed ({food_label})"), OverlayAction::Feed(pid)),
+                                    ("Sleep".to_string(), OverlayAction::Sleep(pid)),
+                                    ("Pick Up / Toss".to_string(), OverlayAction::PickUp(pid)),
+                                    ("Play".to_string(), OverlayAction::Play(pid)),
+                                    ("Settings".to_string(), OverlayAction::OpenSettings),
+                                    ("Remove Pet".to_string(), OverlayAction::Remove(pid)),
+                                    ("Quit Pawsel".to_string(), OverlayAction::Quit),
+                                ];
+
+                                for (label, act) in entries {
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new(label).color(theme::TEXT_PRIMARY),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE)
+                                    .min_size(Vec2::new(menu_w - 22.0, 24.0));
+                                    if ui.add(btn).clicked() {
+                                        actions.push(act);
+                                        interaction.context_menu_pet = None;
+                                        interaction.context_menu_pos = None;
+                                        interaction.context_menu_rect = None;
+                                    }
+                                }
+                            });
+                    });
+            } else {
+                interaction.context_menu_rect = None;
+            }
+        });
+
+    actions
+}
+
+fn draw_pixel_heart(painter: &egui::Painter, center: Pos2, color: Color32) {
+    let p = 2.0;
+    let pattern: [&str; 5] = [".#.#.", "#####", "#####", ".###.", "..#.."];
+    let ox = center.x - 2.5 * p;
+    let oy = center.y - 2.5 * p;
+    for (row, line) in pattern.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            if ch == '#' {
+                let r = Rect::from_min_size(
+                    Pos2::new(ox + col as f32 * p, oy + row as f32 * p),
+                    Vec2::splat(p),
+                );
+                painter.rect_filled(r, CornerRadius::ZERO, color);
+                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::NONE, StrokeKind::Outside);
+            }
+        }
+    }
+}

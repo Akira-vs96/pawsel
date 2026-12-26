@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "id": "snow_samoyed",
+  "name": "Cloud Samoyed",
+  "species": "dog",
+  "author": "Pawsel Built-in",
+  "sprite_sheet": "sprite_sheet.png",
+  "frame_width": 32,
+  "frame_height": 32,
+  "animations": {
+    "drag": {
+      "row": 6,
+      "frames": 2,
+      "fps": 5.0
+    },
+    "eat": {
+      "row": 2,
+      "frames": 3,
+      "fps": 5.5
+    },
+    "idle": {
+      "row": 0,
+      "frames": 2,
+      "fps": 2.5
+    },
+    "pet": {
+      "row": 4,
+      "frames": 3,
+      "fps": 5.0
+    },
+    "play": {
+      "row": 5,
+      "frames": 2,
+      "fps": 6.0
+    },
+    "sleep": {
+      "row": 3,
+      "frames": 2,
+      "fps": 1.5
+    },
+    "walk": {
+      "row": 1,
+      "frames": 4,
+      "fps": 7.0
+    }
+  }
+}
