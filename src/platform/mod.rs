@@ -159,6 +159,8 @@ pub struct ClickThroughController {
     inner: windows::Win32OverlayHelper,
     last_rects: Vec<(i32, i32, i32, i32)>,
     last_full: bool,
+    #[cfg(target_os = "windows")]
+    last_passthrough: Option<bool>,
 }
 
 impl Default for ClickThroughController {
@@ -176,6 +178,8 @@ impl ClickThroughController {
             inner: windows::Win32OverlayHelper::new(),
             last_rects: Vec::new(),
             last_full: false,
+            #[cfg(target_os = "windows")]
+            last_passthrough: None,
         }
     }
 
@@ -235,17 +239,33 @@ impl ClickThroughController {
         }
         #[cfg(target_os = "windows")]
         {
-            let _ = handle;
             self.last_full = full_window_interactive;
             self.last_rects = quantized;
-            if full_window_interactive {
-                return Some(false);
+            let desired_passthrough = if full_window_interactive {
+                false
+            } else {
+                let local_cursor = match (
+                    windows::global_cursor_pos(),
+                    self.inner.window_origin_physical(handle),
+                ) {
+                    (Some((gx, gy)), Some((ox, oy))) => {
+                        Some(((gx - ox) / scale, (gy - oy) / scale))
+                    }
+                    _ => cursor_local_logical,
+                };
+                if let Some((lx, ly)) = local_cursor {
+                    let hit = rects_logical.iter().any(|r| r.contains(lx, ly));
+                    !hit
+                } else {
+                    true
+                }
+            };
+            if self.last_passthrough == Some(desired_passthrough) {
+                None
+            } else {
+                self.last_passthrough = Some(desired_passthrough);
+                Some(desired_passthrough)
             }
-            if let Some((cx, cy)) = cursor_local_logical {
-                let hit = rects_logical.iter().any(|r| r.contains(cx, cy));
-                return Some(!hit);
-            }
-            Some(true)
         }
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {

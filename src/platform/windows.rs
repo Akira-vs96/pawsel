@@ -12,13 +12,13 @@ use windows_sys::Win32::System::Registry::{
     RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, WS_EX_TOOLWINDOW,
+    GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, WS_EX_TOOLWINDOW,
 };
 
 use crate::sim::MonitorRect;
 
-const RUN_KEY: &str = "Software\\Microsoft\\CurrentVersion\\Run";
+const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const APP_VALUE_NAME: &str = "Pawsel";
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -67,7 +67,7 @@ pub fn list_monitors() -> Vec<MonitorRect> {
 
     unsafe {
         EnumDisplayMonitors(
-            0,
+            ptr::null_mut(),
             ptr::null(),
             Some(callback),
             &mut monitors as *mut _ as LPARAM,
@@ -122,6 +122,24 @@ impl Win32OverlayHelper {
         }
         self.styled = true;
     }
+
+    pub fn window_origin_physical(&self, handle: RawWindowHandle) -> Option<(f32, f32)> {
+        let RawWindowHandle::Win32(h) = handle else {
+            return None;
+        };
+        let hwnd = h.hwnd.get() as HWND;
+        let mut rect = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
+        if unsafe { GetWindowRect(hwnd, &mut rect) } != 0 {
+            Some((rect.left as f32, rect.top as f32))
+        } else {
+            None
+        }
+    }
 }
 
 impl Default for Win32OverlayHelper {
@@ -133,7 +151,7 @@ impl Default for Win32OverlayHelper {
 pub fn set_autostart(enabled: bool) -> Result<(), String> {
     let subkey = to_wide(RUN_KEY);
     let value_name = to_wide(APP_VALUE_NAME);
-    let mut hkey: HKEY = 0;
+    let mut hkey: HKEY = ptr::null_mut();
     let status =
         unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_WRITE, &mut hkey) };
     if status != 0 {
@@ -181,7 +199,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
 pub fn is_autostart_enabled() -> bool {
     let subkey = to_wide(RUN_KEY);
     let value_name = to_wide(APP_VALUE_NAME);
-    let mut hkey: HKEY = 0;
+    let mut hkey: HKEY = ptr::null_mut();
     if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) } != 0 {
         return false;
     }
