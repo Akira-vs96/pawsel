@@ -793,6 +793,13 @@ fn render_frame(spec: &SkinSpec, kind: AnimationKind, frame: u32) -> RgbaImage {
                 0
             }
         }
+        AnimationKind::Jump => {
+            if frame % 2 == 1 {
+                -4
+            } else {
+                -1
+            }
+        }
     };
 
     let stride: i32 = match kind {

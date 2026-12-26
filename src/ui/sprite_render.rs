@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
-    Vec2,
+    self, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, TextureHandle, TextureId, Vec2,
+    emath::Rot2,
 };
 
 use crate::assets::{AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor};
@@ -14,6 +14,7 @@ pub struct AnimPose {
     pub offset_y: f32,
     pub scale_x: f32,
     pub scale_y: f32,
+    pub rotation_rad: f32,
     pub tint: Color32,
 }
 
@@ -22,8 +23,9 @@ impl AnimPose {
         Self {
             offset_x: 0.0,
             offset_y: 0.0,
-            scale_x: (2.0 - base_squash).clamp(0.8, 1.25),
-            scale_y: base_squash.clamp(0.75, 1.2),
+            scale_x: (2.0 - base_squash).clamp(0.76, 1.28),
+            scale_y: base_squash.clamp(0.72, 1.25),
+            rotation_rad: 0.0,
             tint: Color32::WHITE,
         }
     }
@@ -42,53 +44,87 @@ pub fn compute_anim_pose(
 
     match kind {
         AnimationKind::Idle => {
-            let breath = (time_secs * 2.8).sin();
-            pose.scale_x *= 1.0 - breath * 0.025;
-            pose.scale_y *= 1.0 + breath * 0.03;
+            // Smooth gentle breathing (2.5% Y) with feet planted
+            let breath = (time_secs * 2.4).sin();
+            pose.scale_x *= 1.0 - breath * 0.018;
+            pose.scale_y *= 1.0 + breath * 0.025;
         }
         AnimationKind::Walk => {
-            let phase = (time_secs * 9.0).sin();
-            let hop = phase.abs();
-            pose.offset_y = -hop * 0.11;
-            pose.scale_x *= 1.05 - hop * 0.08;
-            pose.scale_y *= 0.95 + hop * 0.10;
+            // Smooth horizontal walk: gentle ±5° waddle tilt and 1–2 px step bob, NO high jumps
+            let step = (time_secs * 8.5).sin();
+            let step_abs = step.abs();
+            pose.offset_y = -step_abs * 0.024;
+            pose.rotation_rad = step * 5.0_f32.to_radians();
+            pose.scale_x *= 1.0 + step_abs * 0.018;
+            pose.scale_y *= 1.0 - step_abs * 0.018;
+        }
+        AnimationKind::Jump => {
+            // Airborne stretch (actual parabolic arc comes from physics pet.y)
+            pose.scale_x *= 0.93;
+            pose.scale_y *= 1.08;
+            pose.rotation_rad = (time_secs * 5.0).sin() * 4.0_f32.to_radians();
         }
         AnimationKind::Eat => {
-            let chew = (time_secs * 8.5).sin();
+            // Rapid chewing motion
+            let chew = (time_secs * 14.0).sin();
             let down = chew.max(0.0);
-            pose.offset_y = down * 0.03;
+            pose.offset_y = down * 0.025;
             pose.scale_x *= 1.0 + down * 0.05;
             pose.scale_y *= 1.0 - down * 0.06;
+            pose.rotation_rad = -down * 3.0_f32.to_radians();
         }
         AnimationKind::Sleep => {
-            let breath = (time_secs * 1.9).sin();
-            pose.offset_y = 0.06;
-            pose.scale_x *= 1.06 + breath * 0.03;
-            pose.scale_y *= 0.84 - breath * 0.03;
-            pose.tint = Color32::from_rgb(218, 224, 248);
+            // Flattened on the floor, very slow breathing
+            let breath = (time_secs * 1.4).sin();
+            pose.offset_y = 0.05;
+            pose.scale_x *= 1.10 + breath * 0.022;
+            pose.scale_y *= 0.80 - breath * 0.022;
+            pose.tint = Color32::from_rgb(214, 222, 248);
         }
         AnimationKind::Pet => {
             let bounce = (time_secs * 11.0).sin().abs();
-            pose.offset_y = -bounce * 0.09;
+            pose.offset_y = -bounce * 0.07;
             pose.scale_x *= 1.04 - bounce * 0.04;
             pose.scale_y *= 0.96 + bounce * 0.07;
+            pose.rotation_rad = (time_secs * 12.0).sin() * 4.0_f32.to_radians();
             pose.tint = Color32::from_rgb(255, 240, 246);
         }
         AnimationKind::Play => {
             let jump = (time_secs * 10.0).sin().abs();
-            pose.offset_y = -jump * 0.16;
-            pose.scale_x *= 1.06 - jump * 0.11;
-            pose.scale_y *= 0.92 + jump * 0.14;
+            pose.offset_y = -jump * 0.14;
+            pose.scale_x *= 1.06 - jump * 0.10;
+            pose.scale_y *= 0.92 + jump * 0.12;
+            pose.rotation_rad = (time_secs * 9.0).sin() * 5.0_f32.to_radians();
         }
         AnimationKind::Drag => {
-            let sway = (time_secs * 10.0).sin();
-            pose.offset_x = sway * 0.04;
+            let sway = (time_secs * 7.5).sin();
+            pose.offset_x = sway * 0.03;
             pose.scale_x *= 0.93;
             pose.scale_y *= 1.08;
+            pose.rotation_rad = sway * 7.0_f32.to_radians();
         }
     }
 
     pose
+}
+
+fn paint_textured_quad(
+    painter: &egui::Painter,
+    rect: Rect,
+    uv: Rect,
+    tex_id: TextureId,
+    tint: Color32,
+    rotation_rad: f32,
+    pivot: Pos2,
+) {
+    if rotation_rad.abs() <= 0.0005 {
+        painter.image(tex_id, rect, uv, tint);
+        return;
+    }
+    let mut mesh = Mesh::with_texture(tex_id);
+    mesh.add_rect_with_uv(rect, uv, tint);
+    mesh.rotate(Rot2::from_angle(rotation_rad), pivot);
+    painter.add(mesh);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -108,13 +144,15 @@ pub fn draw_pet_with_accessory(
     draw_preview_fx: bool,
 ) {
     let skin = assets.get_skin(skin_id);
-    let pose = compute_anim_pose(anim, time_secs, base_squash, skin.procedural_anim);
+    let procedural = skin.uses_procedural_anim(anim);
+    let pose = compute_anim_pose(anim, time_secs, base_squash, procedural);
 
     let size_w = base_rect.width() * pose.scale_x;
     let size_h = base_rect.height() * pose.scale_y;
     let draw_x = base_rect.center().x - size_w * 0.5 + pose.offset_x * base_rect.width();
     let draw_y = base_rect.bottom() - size_h + pose.offset_y * base_rect.height();
     let draw_rect = Rect::from_min_size(Pos2::new(draw_x, draw_y), Vec2::new(size_w, size_h));
+    let pivot = Pos2::new(draw_rect.center().x, draw_rect.bottom());
 
     let (mut uv0, mut uv1, _) = skin.frame_uv(anim, time_secs);
     if facing == Facing::Right {
@@ -123,55 +161,52 @@ pub fn draw_pet_with_accessory(
     let uv = Rect::from_min_max(Pos2::new(uv0[0], uv0[1]), Pos2::new(uv1[0], uv1[1]));
 
     if let Some((_, tex)) = skin_textures.get(&skin.manifest.id) {
-        painter.image(tex.id(), draw_rect, uv, pose.tint);
+        paint_textured_quad(
+            painter,
+            draw_rect,
+            uv,
+            tex.id(),
+            pose.tint,
+            pose.rotation_rad,
+            pivot,
+        );
     }
 
-    // Accessory overlay layer
+    // Accessory overlay layer — unified anchor math for all skins (Classic Pixel, Custom, and Retro V1)
     if accessory != AccessoryId::None
         && let Some(acc_tex) = accessory_textures.get(&accessory)
+        && !(skin.is_retro && anim == AnimationKind::Sleep)
     {
-        if skin.procedural_anim {
-            let anchor = accessory_anchor(species, accessory);
-            let rel_x = if facing == Facing::Right {
-                1.0 - anchor.rel_x
-            } else {
-                anchor.rel_x
-            };
-            let acc_size = draw_rect.width().min(draw_rect.height()) * anchor.rel_size;
-            let cx = draw_rect.left() + draw_rect.width() * rel_x;
-            let cy = draw_rect.top() + draw_rect.height() * anchor.rel_y;
-            let acc_rect = Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(acc_size));
-            let (au0, au1) = if facing == Facing::Right {
-                (1.0, 0.0)
-            } else {
-                (0.0, 1.0)
-            };
-            painter.image(
-                acc_tex.id(),
-                acc_rect,
-                Rect::from_min_max(Pos2::new(au0, 0.0), Pos2::new(au1, 1.0)),
-                pose.tint,
-            );
-        } else if anim != AnimationKind::Sleep {
-            // Retro V1 32x32 sheets already align closely with full-frame overlay coordinates
-            let (au0, au1) = if facing == Facing::Right {
-                (1.0, 0.0)
-            } else {
-                (0.0, 1.0)
-            };
-            painter.image(
-                acc_tex.id(),
-                draw_rect,
-                Rect::from_min_max(Pos2::new(au0, 0.0), Pos2::new(au1, 1.0)),
-                Color32::WHITE,
-            );
-        }
+        let anchor = accessory_anchor(species, accessory);
+        let rel_x = if facing == Facing::Right {
+            1.0 - anchor.rel_x
+        } else {
+            anchor.rel_x
+        };
+        let acc_size = draw_rect.width().min(draw_rect.height()) * anchor.rel_size;
+        let cx = draw_rect.left() + draw_rect.width() * rel_x;
+        let cy = draw_rect.top() + draw_rect.height() * anchor.rel_y;
+        let acc_rect = Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(acc_size));
+        let (au0, au1) = if facing == Facing::Right {
+            (1.0, 0.0)
+        } else {
+            (0.0, 1.0)
+        };
+        paint_textured_quad(
+            painter,
+            acc_rect,
+            Rect::from_min_max(Pos2::new(au0, 0.0), Pos2::new(au1, 1.0)),
+            acc_tex.id(),
+            pose.tint,
+            pose.rotation_rad,
+            pivot,
+        );
     }
 
-    // Food prop when eating with the new single-frame Classic Pixel art
-    if skin.procedural_anim && anim == AnimationKind::Eat {
+    // Food prop when eating with single-frame sprites
+    if procedural && anim == AnimationKind::Eat {
         let dir = if facing == Facing::Right { 1.0 } else { -1.0 };
-        let nib = ((time_secs * 8.0).sin().max(0.0)) * (draw_rect.height() * 0.04);
+        let nib = ((time_secs * 14.0).sin().max(0.0)) * (draw_rect.height() * 0.035);
         let food_pos = Pos2::new(
             draw_rect.center().x + dir * draw_rect.width() * 0.36,
             draw_rect.bottom() - draw_rect.height() * 0.24 + nib,
@@ -229,51 +264,78 @@ pub fn draw_pixel_heart(painter: &egui::Painter, center: Pos2, color: Color32) {
                     Vec2::splat(p),
                 );
                 painter.rect_filled(r, CornerRadius::ZERO, color);
-                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::NONE, StrokeKind::Outside);
             }
         }
     }
 }
 
 fn draw_food_prop(painter: &egui::Painter, pos: Pos2, species: &SpeciesId, s: f32) {
-    let (main, accent) = match species {
-        SpeciesId::Bunny | SpeciesId::Custom(_) => (
-            Color32::from_rgb(248, 140, 42),
-            Color32::from_rgb(68, 178, 78),
-        ),
-        SpeciesId::Cat => (
-            Color32::from_rgb(96, 182, 238),
-            Color32::from_rgb(235, 245, 255),
-        ),
-        SpeciesId::Dog => (
-            Color32::from_rgb(245, 240, 226),
-            Color32::from_rgb(206, 196, 176),
-        ),
-        SpeciesId::RedFox => (
-            Color32::from_rgb(220, 48, 92),
-            Color32::from_rgb(68, 178, 84),
-        ),
-        SpeciesId::Frog => (
-            Color32::from_rgb(72, 72, 92),
-            Color32::from_rgb(186, 224, 252),
-        ),
-        SpeciesId::Duck => (
-            Color32::from_rgb(218, 172, 108),
-            Color32::from_rgb(246, 224, 178),
-        ),
+    let p = (2.4 * s).clamp(2.0, 5.0);
+    let draw_px = |dx: f32, dy: f32, w: f32, h: f32, col: Color32| {
+        painter.rect_filled(
+            Rect::from_center_size(
+                Pos2::new(pos.x + dx * p, pos.y + dy * p),
+                Vec2::new(w * p, h * p),
+            ),
+            CornerRadius::ZERO,
+            col,
+        );
     };
-    let px = (2.5 * s).clamp(2.0, 5.0);
-    painter.rect_filled(
-        Rect::from_center_size(pos, Vec2::new(px * 4.0, px * 2.0)),
-        CornerRadius::same(1),
-        main,
-    );
-    painter.rect_filled(
-        Rect::from_center_size(
-            Pos2::new(pos.x + px * 2.0, pos.y - px * 0.6),
-            Vec2::new(px * 1.6, px * 1.6),
-        ),
-        CornerRadius::same(1),
-        accent,
-    );
+    match species {
+        SpeciesId::Bunny | SpeciesId::Custom(_) => {
+            // Carrot with leafy top
+            let orange = Color32::from_rgb(248, 140, 42);
+            let shade = Color32::from_rgb(214, 102, 24);
+            let leaf = Color32::from_rgb(68, 182, 78);
+            draw_px(-1.0, 0.0, 3.2, 1.8, orange);
+            draw_px(0.8, 0.1, 1.8, 1.2, shade);
+            draw_px(-2.4, -0.5, 1.3, 1.2, leaf);
+            draw_px(-2.0, -1.3, 1.1, 1.0, leaf);
+        }
+        SpeciesId::Cat => {
+            // Pixel fish with tail fin
+            let blue = Color32::from_rgb(86, 178, 238);
+            let light = Color32::from_rgb(208, 236, 255);
+            let eye = Color32::from_rgb(24, 34, 52);
+            draw_px(-0.2, 0.0, 3.6, 2.0, blue);
+            draw_px(-0.2, 0.5, 2.4, 0.8, light);
+            draw_px(2.1, -0.6, 1.2, 1.0, blue);
+            draw_px(2.1, 0.6, 1.2, 1.0, blue);
+            draw_px(-1.1, -0.3, 0.6, 0.6, eye);
+        }
+        SpeciesId::Dog => {
+            // Classic bone
+            let bone = Color32::from_rgb(246, 240, 224);
+            let shade = Color32::from_rgb(204, 194, 174);
+            draw_px(0.0, 0.0, 3.4, 1.1, bone);
+            draw_px(-1.9, -0.5, 1.2, 1.1, bone);
+            draw_px(-1.9, 0.5, 1.2, 1.1, shade);
+            draw_px(1.9, -0.5, 1.2, 1.1, bone);
+            draw_px(1.9, 0.5, 1.2, 1.1, shade);
+        }
+        SpeciesId::RedFox => {
+            // Juicy berry with leaf
+            let berry = Color32::from_rgb(224, 52, 92);
+            let hi = Color32::from_rgb(252, 148, 178);
+            let leaf = Color32::from_rgb(68, 182, 84);
+            draw_px(0.0, 0.2, 2.6, 2.4, berry);
+            draw_px(-0.6, -0.3, 0.8, 0.8, hi);
+            draw_px(0.4, -1.2, 1.4, 0.9, leaf);
+        }
+        SpeciesId::Frog => {
+            // Tiny winged bug
+            let body = Color32::from_rgb(68, 72, 96);
+            let wing = Color32::from_rgb(192, 228, 255);
+            draw_px(0.0, 0.2, 2.0, 1.3, body);
+            draw_px(-0.6, -0.8, 1.2, 1.1, wing);
+            draw_px(0.6, -0.8, 1.2, 1.1, wing);
+        }
+        SpeciesId::Duck => {
+            // Golden bread loaf
+            let crust = Color32::from_rgb(198, 138, 68);
+            let crumb = Color32::from_rgb(246, 222, 168);
+            draw_px(0.0, 0.0, 3.4, 2.4, crust);
+            draw_px(0.0, 0.2, 2.4, 1.5, crumb);
+        }
+    }
 }

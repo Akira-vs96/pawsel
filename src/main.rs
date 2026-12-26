@@ -24,6 +24,7 @@ fn print_help() {
          \t--assets-dir <PATH>      Override the Assets/Custom directory\n\
          \t--generate-assets <DIR>  Generate built-in PNG/JSON sprites and icons into <DIR>\n\
          \t--force-wayland          Use native Wayland backend instead of XWayland fallback\n\
+         \t--fps-log                Log rolling overlay FPS every 2 seconds\n\
          \t--smoke-test <SECS>      Run headless-friendly timed smoke test and exit cleanly\n\
          \t-h, --help               Print this help message\n\
          \t-V, --version            Print version information",
@@ -39,6 +40,7 @@ fn main() -> eframe::Result<()> {
     let mut assets_dir: Option<PathBuf> = None;
     let mut open_manager = false;
     let mut force_wayland = false;
+    let mut fps_log = false;
     let mut smoke_test_secs: Option<u64> = None;
 
     let mut i = 0;
@@ -54,6 +56,7 @@ fn main() -> eframe::Result<()> {
             }
             "--open-manager" => open_manager = true,
             "--force-wayland" => force_wayland = true,
+            "--fps-log" => fps_log = true,
             "--assets-dir" => {
                 if let Some(val) = args.get(i + 1) {
                     assets_dir = Some(PathBuf::from(val));
@@ -93,6 +96,13 @@ fn main() -> eframe::Result<()> {
     let monitors = platform::list_monitors();
     let cfg = AppConfig::load_or_default(&AppConfig::default_config_path());
     let bounds = app::compute_target_bounds(&monitors, &cfg);
+    let dpi_scale = monitors
+        .iter()
+        .find(|m| m.is_primary)
+        .or_else(|| monitors.first())
+        .map(|m| m.scale_factor)
+        .unwrap_or(1.0)
+        .max(1.0);
 
     let mut viewport = ViewportBuilder::default()
         .with_title("Pawsel Overlay")
@@ -101,8 +111,11 @@ fn main() -> eframe::Result<()> {
         .with_resizable(false)
         .with_taskbar(false)
         .with_active(false)
-        .with_position([bounds.x, bounds.y])
-        .with_inner_size([bounds.width.max(320.0), bounds.height.max(240.0)]);
+        .with_position([bounds.x / dpi_scale, bounds.y / dpi_scale])
+        .with_inner_size([
+            (bounds.width / dpi_scale).max(320.0),
+            (bounds.height / dpi_scale).max(240.0),
+        ]);
     if cfg.system.always_on_top {
         viewport = viewport.with_always_on_top();
     }
@@ -129,6 +142,10 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport,
+        glow_options: eframe::egui_glow::GlowConfiguration {
+            vsync: false,
+            ..Default::default()
+        },
         ..Default::default()
     };
 
@@ -136,6 +153,7 @@ fn main() -> eframe::Result<()> {
         assets_dir,
         open_manager,
         force_wayland,
+        fps_log,
         smoke_test_secs,
         backend,
     };

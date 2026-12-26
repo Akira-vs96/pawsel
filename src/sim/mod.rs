@@ -161,6 +161,7 @@ impl VirtualBounds {
 pub enum PetState {
     Idle,
     Walk,
+    Jump,
     Eat,
     Sleep,
     Petting,
@@ -174,6 +175,7 @@ impl PetState {
         match self {
             PetState::Idle => AnimationKind::Idle,
             PetState::Walk => AnimationKind::Walk,
+            PetState::Jump => AnimationKind::Jump,
             PetState::Eat => AnimationKind::Eat,
             PetState::Sleep => AnimationKind::Sleep,
             PetState::Petting => AnimationKind::Pet,
@@ -186,6 +188,7 @@ impl PetState {
         match self {
             PetState::Idle => "Idle",
             PetState::Walk => "Walking",
+            PetState::Jump => "Jumping",
             PetState::Eat => "Eating",
             PetState::Sleep => "Sleeping",
             PetState::Petting => "Happy!",
@@ -200,6 +203,7 @@ impl PetState {
 pub enum ParticleKind {
     Heart,
     Zzz,
+    Dust,
     Crumb([u8; 3]),
     Text(String),
     Ball,
@@ -241,6 +245,7 @@ pub struct Pet {
     pub drag_offset_y: f32,
     pub particle_cooldown: f32,
     pub greeting_cooldown: f32,
+    pub look_cooldown: f32,
 }
 
 impl Pet {
@@ -277,6 +282,7 @@ impl Pet {
             drag_offset_y: 0.0,
             particle_cooldown: 0.0,
             greeting_cooldown: 0.0,
+            look_cooldown: 2.5,
         }
     }
 
@@ -341,17 +347,19 @@ pub struct PetWorld {
     pub paused: bool,
     pub next_id: u64,
     pub rng: Rng,
+    emit_scratch: Vec<Particle>,
 }
 
 impl PetWorld {
     pub fn new(physics: PhysicsConfig, seed: u64) -> Self {
         Self {
             pets: Vec::new(),
-            particles: Vec::new(),
+            particles: Vec::with_capacity(MAX_PARTICLES),
             physics,
             paused: false,
             next_id: 1,
             rng: Rng::new(seed),
+            emit_scratch: Vec::with_capacity(16),
         }
     }
 
@@ -423,7 +431,7 @@ impl PetWorld {
 
     pub fn step(&mut self, dt: f32, bounds: &VirtualBounds, cursor: Option<(f32, f32)>) {
         let dt = if dt.is_finite() {
-            dt.clamp(0.0, 0.1)
+            dt.clamp(0.0, 0.05)
         } else {
             0.0
         };
@@ -441,38 +449,46 @@ impl PetWorld {
         }
 
         let count = self.pets.len();
-        let mut emitted = Vec::new();
-        for i in 0..count {
-            let mut pet = self.pets[i].clone();
-            fsm::step_pet_fsm(
-                &mut pet,
-                dt,
-                &self.physics,
-                cursor,
-                &mut self.rng,
-                &mut emitted,
-            );
-            physics::step_pet_physics(&mut pet, dt, bounds, &self.physics);
-            self.pets[i] = pet;
+        self.emit_scratch.clear();
+        {
+            let PetWorld {
+                pets,
+                physics,
+                rng,
+                emit_scratch,
+                ..
+            } = self;
+            for pet in pets.iter_mut() {
+                fsm::step_pet_fsm(pet, dt, physics, cursor, rng, emit_scratch);
+                physics::step_pet_physics(pet, dt, bounds, physics);
+            }
+
+            // Multi-pet friendly greetings when two pets pass near each other
+            if count >= 2 {
+                fsm::check_multi_pet_greetings(pets, physics, emit_scratch);
+            }
         }
 
-        // Multi-pet friendly greetings when two pets pass near each other
-        if count >= 2 {
-            fsm::check_multi_pet_greetings(&mut self.pets, &self.physics, &mut emitted);
-        }
-
-        for p in emitted {
+        let mut emitted = std::mem::take(&mut self.emit_scratch);
+        for p in emitted.drain(..) {
             self.push_particle(p);
         }
+        self.emit_scratch = emitted;
     }
 
     fn update_particles(&mut self, dt: f32, bounds: &VirtualBounds) {
         let gravity = self.physics.gravity;
+        let drag_soft = 0.96_f32.powf(dt * 60.0);
+        let drag_dust = 0.90_f32.powf(dt * 60.0);
         for p in &mut self.particles {
             p.age += dt;
             match &p.kind {
                 ParticleKind::Crumb(_) => {
                     p.vy += gravity * 0.45 * dt;
+                }
+                ParticleKind::Dust => {
+                    p.vx *= drag_dust;
+                    p.vy -= 14.0 * dt;
                 }
                 ParticleKind::Ball => {
                     p.vy += gravity * 0.85 * dt;
@@ -490,7 +506,7 @@ impl PetWorld {
                     }
                 }
                 ParticleKind::Heart | ParticleKind::Zzz | ParticleKind::Text(_) => {
-                    p.vx *= 0.96;
+                    p.vx *= drag_soft;
                 }
             }
             p.x += p.vx * dt;

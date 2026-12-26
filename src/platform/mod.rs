@@ -1,8 +1,40 @@
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use raw_window_handle::RawWindowHandle;
 
 use crate::sim::{MonitorRect, RectF};
+
+/// Minimum interval between X11 SHAPE input-region updates (~12.5 Hz).
+pub const SHAPE_MIN_INTERVAL: Duration = Duration::from_millis(80);
+/// Minimum hitbox displacement (in physical pixels) before re-uploading X11 SHAPE.
+pub const SHAPE_MOVE_THRESHOLD_PX: i32 = 5;
+
+/// Pure throttling predicate for X11 SHAPE input regions (unit-testable).
+#[allow(clippy::too_many_arguments)]
+pub fn should_update_input_shape(
+    initialized: bool,
+    last_full: bool,
+    full: bool,
+    last_vp: (i32, i32),
+    vp: (i32, i32),
+    last_rects: &[(i32, i32, i32, i32)],
+    new_rects: &[(i32, i32, i32, i32)],
+    elapsed: Duration,
+) -> bool {
+    if !initialized || last_full != full || last_vp != vp || last_rects.len() != new_rects.len() {
+        return true;
+    }
+    if elapsed < SHAPE_MIN_INTERVAL {
+        return false;
+    }
+    last_rects.iter().zip(new_rects.iter()).any(|(a, b)| {
+        (a.0 - b.0).abs() >= SHAPE_MOVE_THRESHOLD_PX
+            || (a.1 - b.1).abs() >= SHAPE_MOVE_THRESHOLD_PX
+            || (a.2 - b.2).abs() >= SHAPE_MOVE_THRESHOLD_PX
+            || (a.3 - b.3).abs() >= SHAPE_MOVE_THRESHOLD_PX
+    })
+}
 
 #[cfg(target_os = "linux")]
 pub mod linux;
@@ -158,9 +190,12 @@ pub struct ClickThroughController {
     #[cfg(target_os = "windows")]
     inner: windows::Win32OverlayHelper,
     last_rects: Vec<(i32, i32, i32, i32)>,
+    scratch_quantized: Vec<(i32, i32, i32, i32)>,
     last_full: bool,
     last_vp_size: (i32, i32),
     last_passthrough: Option<bool>,
+    last_shape_update: Instant,
+    shape_initialized: bool,
 }
 
 impl Default for ClickThroughController {
@@ -176,10 +211,13 @@ impl ClickThroughController {
             inner: linux::X11OverlayHelper::new(),
             #[cfg(target_os = "windows")]
             inner: windows::Win32OverlayHelper::new(),
-            last_rects: Vec::new(),
+            last_rects: Vec::with_capacity(8),
+            scratch_quantized: Vec::with_capacity(8),
             last_full: false,
             last_vp_size: (0, 0),
             last_passthrough: None,
+            last_shape_update: Instant::now(),
+            shape_initialized: false,
         }
     }
 
@@ -230,34 +268,42 @@ impl ClickThroughController {
             (viewport_size_logical.0 * scale).round() as i32,
             (viewport_size_logical.1 * scale).round() as i32,
         );
-        let quantized: Vec<(i32, i32, i32, i32)> = rects_logical
-            .iter()
-            .map(|r| {
-                (
-                    (r.x * scale).floor() as i32,
-                    (r.y * scale).floor() as i32,
-                    (r.w * scale).ceil().max(1.0) as i32,
-                    (r.h * scale).ceil().max(1.0) as i32,
-                )
-            })
-            .collect();
+        self.scratch_quantized.clear();
+        self.scratch_quantized.extend(rects_logical.iter().map(|r| {
+            (
+                (r.x * scale).floor() as i32,
+                (r.y * scale).floor() as i32,
+                (r.w * scale).ceil().max(1.0) as i32,
+                (r.h * scale).ceil().max(1.0) as i32,
+            )
+        }));
 
         #[cfg(target_os = "linux")]
         {
             let _ = cursor_local_logical;
-            if self.last_full == full_window_interactive
-                && self.last_vp_size == vp_q
-                && self.last_rects == quantized
-            {
+            let now = Instant::now();
+            if !should_update_input_shape(
+                self.shape_initialized,
+                self.last_full,
+                full_window_interactive,
+                self.last_vp_size,
+                vp_q,
+                &self.last_rects,
+                &self.scratch_quantized,
+                now.saturating_duration_since(self.last_shape_update),
+            ) {
                 return None;
             }
             if self
                 .inner
-                .set_input_shape(handle, &quantized, full_window_interactive)
+                .set_input_shape(handle, &self.scratch_quantized, full_window_interactive)
             {
+                self.shape_initialized = true;
+                self.last_shape_update = now;
                 self.last_full = full_window_interactive;
                 self.last_vp_size = vp_q;
-                self.last_rects = quantized;
+                self.last_rects.clear();
+                self.last_rects.extend_from_slice(&self.scratch_quantized);
                 None
             } else {
                 // Native Wayland fallback: pass clicks through so the Manager & desktop remain usable.
@@ -266,6 +312,8 @@ impl ClickThroughController {
                     None
                 } else {
                     self.last_passthrough = Some(desired_passthrough);
+                    self.shape_initialized = true;
+                    self.last_shape_update = now;
                     log::info!(
                         "Wayland native fallback: setting MousePassthrough={desired_passthrough}"
                     );
@@ -275,9 +323,11 @@ impl ClickThroughController {
         }
         #[cfg(target_os = "windows")]
         {
+            self.shape_initialized = true;
             self.last_full = full_window_interactive;
             self.last_vp_size = vp_q;
-            self.last_rects = quantized;
+            self.last_rects.clear();
+            self.last_rects.extend_from_slice(&self.scratch_quantized);
             let desired_passthrough = if full_window_interactive {
                 false
             } else {
@@ -307,7 +357,9 @@ impl ClickThroughController {
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
             let _ = (handle, cursor_local_logical, full_window_interactive);
-            self.last_rects = quantized;
+            self.shape_initialized = true;
+            self.last_rects.clear();
+            self.last_rects.extend_from_slice(&self.scratch_quantized);
             None
         }
     }

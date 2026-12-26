@@ -107,12 +107,20 @@ pub fn render_overlay(
                         );
                     }
                     ParticleKind::Zzz => {
+                        let progress = (p.age / p.lifetime).clamp(0.0, 1.0);
                         painter.text(
                             pos,
                             Align2::CENTER_CENTER,
                             "Zzz",
-                            FontId::monospace(12.0),
+                            FontId::monospace(10.0 + progress * 4.0),
                             Color32::from_rgba_unmultiplied(148, 197, 255, a),
+                        );
+                    }
+                    ParticleKind::Dust => {
+                        painter.rect_filled(
+                            Rect::from_center_size(pos, Vec2::splat(3.5)),
+                            CornerRadius::ZERO,
+                            Color32::from_rgba_unmultiplied(210, 214, 224, a),
                         );
                     }
                     ParticleKind::Crumb(rgb) => {
@@ -213,13 +221,22 @@ pub fn render_overlay(
                         );
                     }
                     interaction.last_drag_pos = Some((pos.x, pos.y));
+                    let scale = world.physics.scale;
                     if let Some(pet) = world.get_pet_mut(pid) {
                         crate::sim::fsm::update_drag(pet, pos.x, pos.y);
+                        let local_bounds = crate::sim::VirtualBounds::from_local_size(
+                            screen.width(),
+                            screen.height(),
+                            0.0,
+                        );
+                        crate::sim::physics::clamp_pet_to_bounds(pet, &local_bounds, scale);
                     }
                 }
             }
 
-            if primary_released && let Some(pid) = interaction.dragging_pet.take() {
+            if (primary_released || (!primary_down && interaction.dragging_pet.is_some()))
+                && let Some(pid) = interaction.dragging_pet.take()
+            {
                 if interaction.drag_moved && world.physics.allow_grab_and_toss {
                     let (vx, vy) = interaction.drag_velocity;
                     if let Some(pet) = world.get_pet_mut(pid) {
@@ -278,7 +295,7 @@ pub fn render_overlay(
                     h: menu_rect.height(),
                 });
 
-                egui::Area::new(egui::Id::unique("pawsel_pet_context_menu"))
+                let area_resp = egui::Area::new(egui::Id::unique("pawsel_pet_context_menu"))
                     .fixed_pos(menu_pos)
                     .order(egui::Order::Foreground)
                     .show(&ctx, |ui| {
@@ -330,6 +347,13 @@ pub fn render_overlay(
                                 }
                             });
                     });
+                let actual_rect = area_resp.response.rect;
+                interaction.context_menu_rect = Some(RectF {
+                    x: actual_rect.min.x,
+                    y: actual_rect.min.y,
+                    w: actual_rect.width(),
+                    h: actual_rect.height(),
+                });
             } else {
                 interaction.context_menu_rect = None;
             }

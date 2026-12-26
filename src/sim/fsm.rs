@@ -57,19 +57,51 @@ pub fn trigger_sleep(pet: &mut Pet) {
     pet.particle_cooldown = 0.2;
 }
 
-pub fn trigger_play(pet: &mut Pet, physics: &PhysicsConfig, out: &mut Vec<Particle>) {
-    pet.state = PetState::Play;
-    pet.state_timer = 4.2;
+pub fn trigger_jump(
+    pet: &mut Pet,
+    physics: &PhysicsConfig,
+    rng: &mut Rng,
+    out: &mut Vec<Particle>,
+) {
+    pet.state = PetState::Jump;
+    pet.state_timer = 1.6;
     pet.idle_elapsed = 0.0;
-    if pet.on_ground {
-        pet.vy = -physics.jump_height * 0.85;
-        pet.on_ground = false;
-    }
     let dir = match pet.facing {
         Facing::Left => -1.0,
         Facing::Right => 1.0,
     };
     let size = pet.pixel_size(physics.scale);
+    pet.vx = dir * physics.walk_speed * 0.95;
+    pet.vy = -physics.jump_height * rng.range_f32(0.88, 1.05);
+    pet.on_ground = false;
+    pet.squash = 1.22; // takeoff stretch
+    for side in [-1.0_f32, 1.0] {
+        out.push(Particle {
+            x: pet.x + size * (0.5 + side * 0.18),
+            y: pet.y + size - 3.0,
+            vx: side * rng.range_f32(14.0, 28.0),
+            vy: rng.range_f32(-18.0, -6.0),
+            age: 0.0,
+            lifetime: 0.42,
+            kind: ParticleKind::Dust,
+        });
+    }
+}
+
+pub fn trigger_play(pet: &mut Pet, physics: &PhysicsConfig, out: &mut Vec<Particle>) {
+    pet.state = PetState::Play;
+    pet.state_timer = 4.2;
+    pet.idle_elapsed = 0.0;
+    let size = pet.pixel_size(physics.scale);
+    if pet.on_ground {
+        pet.vy = -physics.jump_height * 0.85;
+        pet.on_ground = false;
+        pet.squash = 1.18;
+    }
+    let dir = match pet.facing {
+        Facing::Left => -1.0,
+        Facing::Right => 1.0,
+    };
     out.push(Particle {
         x: pet.x + size * 0.5 + dir * size * 0.5,
         y: pet.y + size * 0.5,
@@ -143,6 +175,16 @@ pub fn step_pet_fsm(
         PetState::Idle => {
             pet.vx = 0.0;
             pet.idle_elapsed += dt;
+            pet.look_cooldown -= dt;
+            if pet.look_cooldown <= 0.0 {
+                pet.look_cooldown = rng.range_f32(1.8, 3.8);
+                if rng.next_f32() < 0.6 {
+                    pet.facing = match pet.facing {
+                        Facing::Left => Facing::Right,
+                        Facing::Right => Facing::Left,
+                    };
+                }
+            }
             if pet.idle_elapsed >= physics.idle_snooze_timer {
                 trigger_sleep(pet);
                 return;
@@ -158,8 +200,40 @@ pub fn step_pet_fsm(
                 Facing::Right => 1.0,
             };
             pet.vx = dir * physics.walk_speed;
+            if pet.on_ground && pet.particle_cooldown <= 0.0 {
+                pet.particle_cooldown = rng.range_f32(0.28, 0.42);
+                out.push(Particle {
+                    x: pet.x + size * (0.5 - dir * 0.22),
+                    y: pet.y + size - 3.0,
+                    vx: -dir * rng.range_f32(10.0, 22.0),
+                    vy: rng.range_f32(-14.0, -4.0),
+                    age: 0.0,
+                    lifetime: 0.38,
+                    kind: ParticleKind::Dust,
+                });
+            }
             if pet.state_timer <= 0.0 {
                 choose_next_autonomous_state(pet, physics, rng, out);
+            }
+        }
+        PetState::Jump => {
+            pet.idle_elapsed = 0.0;
+            if (pet.on_ground && pet.state_timer < 1.50) || pet.state_timer <= 0.0 {
+                pet.squash = 0.76; // landing squash
+                for side in [-1.0_f32, 0.0, 1.0] {
+                    out.push(Particle {
+                        x: pet.x + size * (0.5 + side * 0.2),
+                        y: pet.y + size - 3.0,
+                        vx: side * rng.range_f32(16.0, 30.0),
+                        vy: rng.range_f32(-22.0, -8.0),
+                        age: 0.0,
+                        lifetime: 0.45,
+                        kind: ParticleKind::Dust,
+                    });
+                }
+                pet.vx = 0.0;
+                pet.state = PetState::Idle;
+                pet.state_timer = rng.range_f32(1.0, 2.2);
             }
         }
         PetState::Eat => {
@@ -245,10 +319,19 @@ pub fn step_pet_fsm(
                 pet.facing = Facing::Right;
             }
             pet.vx = target_dir * physics.walk_speed * 1.45;
-            if pet.on_ground && rng.next_f32() < dt * 2.2 {
+            if pet.on_ground && rng.next_f32() < dt * 1.4 {
                 pet.vy = -physics.jump_height * 0.72;
                 pet.on_ground = false;
-                pet.squash = 1.15;
+                pet.squash = 1.18;
+                out.push(Particle {
+                    x: pet.x + size * 0.5,
+                    y: pet.y + size - 3.0,
+                    vx: -target_dir * 18.0,
+                    vy: -12.0,
+                    age: 0.0,
+                    lifetime: 0.38,
+                    kind: ParticleKind::Dust,
+                });
             }
             if pet.state_timer <= 0.0 {
                 pet.state = PetState::Idle;
@@ -265,24 +348,28 @@ fn choose_next_autonomous_state(
     out: &mut Vec<Particle>,
 ) {
     let roll = rng.next_f32();
-    let hunger_threshold = 0.22 * physics.hunger_frequency;
-    let play_threshold = hunger_threshold + 0.20 * physics.playfulness;
+    let hunger_threshold = 0.16 * physics.hunger_frequency;
+    let play_threshold = hunger_threshold + 0.12 * physics.playfulness;
+    let jump_threshold = play_threshold + 0.08 * physics.playfulness;
 
     if roll < hunger_threshold && pet.hunger > 0.15 {
         trigger_feed(pet, physics.scale, out);
     } else if roll < play_threshold {
         trigger_play(pet, physics, out);
-    } else if roll < play_threshold + 0.48 {
+    } else if roll < jump_threshold && pet.on_ground {
+        trigger_jump(pet, physics, rng, out);
+    } else if roll < jump_threshold + 0.54 {
         pet.state = PetState::Walk;
         pet.facing = if rng.next_f32() < 0.5 {
             Facing::Left
         } else {
             Facing::Right
         };
-        pet.state_timer = rng.range_f32(2.4, 6.2);
+        pet.state_timer = rng.range_f32(2.6, 6.5);
     } else {
         pet.state = PetState::Idle;
-        pet.state_timer = rng.range_f32(1.6, 4.0);
+        pet.state_timer = rng.range_f32(1.6, 3.8);
+        pet.look_cooldown = rng.range_f32(1.2, 2.5);
     }
 }
 

@@ -4,7 +4,7 @@ use super::{Facing, Pet, PetState, VirtualBounds};
 
 pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics: &PhysicsConfig) {
     let dt = if dt.is_finite() {
-        dt.clamp(0.0, 0.1)
+        dt.clamp(0.0, 0.05)
     } else {
         0.0
     };
@@ -39,7 +39,7 @@ pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics:
         let max_x = (bounds.right() - size).max(bounds.x);
         if pet.x <= min_x {
             pet.x = min_x;
-            if pet.state == PetState::Walk || pet.state == PetState::Play {
+            if matches!(pet.state, PetState::Walk | PetState::Play | PetState::Jump) {
                 pet.facing = Facing::Right;
                 pet.vx = pet.vx.abs();
             } else {
@@ -47,7 +47,7 @@ pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics:
             }
         } else if pet.x >= max_x {
             pet.x = max_x;
-            if pet.state == PetState::Walk || pet.state == PetState::Play {
+            if matches!(pet.state, PetState::Walk | PetState::Play | PetState::Jump) {
                 pet.facing = Facing::Left;
                 pet.vx = -pet.vx.abs();
             } else {

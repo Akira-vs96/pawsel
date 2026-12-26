@@ -1,8 +1,11 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{self, ColorImage, TextureHandle, TextureOptions, ViewportBuilder, ViewportId};
+use eframe::egui::{
+    self, ColorImage, TextureHandle, TextureOptions, ViewportBuilder, ViewportCommand, ViewportId,
+};
 use raw_window_handle::HasWindowHandle;
 
 use crate::assets::watcher::{AssetWatcher, HotReloadEvent};
@@ -10,39 +13,55 @@ use crate::assets::{AccessoryId, AssetManager, SpeciesId};
 use crate::config::{AppConfig, MonitorSelection, SavedPetEntry};
 use crate::platform::tray::{TrayAction, TrayController};
 use crate::platform::{self, ClickThroughController, SessionBackend};
-use crate::sim::{MonitorRect, PetId, PetWorld, RectF, VirtualBounds, fsm};
-use crate::ui::manager::{self, ManagerAction, ManagerState};
+use crate::sim::{MonitorRect, PetWorld, RectF, VirtualBounds, fsm, physics};
+use crate::ui::manager::{self, ManagerAction, ManagerState, ManagerTab};
 use crate::ui::overlay::{self, OverlayAction, OverlayInteraction};
 
 pub struct AppOptions {
     pub assets_dir: Option<PathBuf>,
     pub open_manager: bool,
     pub force_wayland: bool,
+    pub fps_log: bool,
     pub smoke_test_secs: Option<u64>,
     pub backend: SessionBackend,
 }
 
-pub struct PawselApp {
+struct SharedState {
     config: AppConfig,
-    config_path: PathBuf,
     assets: AssetManager,
-    watcher: AssetWatcher,
     world: PetWorld,
-    tray: TrayController,
-    click_through: ClickThroughController,
-    backend: SessionBackend,
-    monitors: Vec<MonitorRect>,
+    manager_state: ManagerState,
     skin_textures: HashMap<String, (u64, TextureHandle)>,
     accessory_textures: HashMap<AccessoryId, TextureHandle>,
-    overlay_interaction: OverlayInteraction,
-    manager_state: ManagerState,
-    show_manager: bool,
+    monitors: Vec<MonitorRect>,
+    backend: SessionBackend,
+    tray_available: bool,
     pets_visible: bool,
+    pending_manager_actions: Vec<ManagerAction>,
+    manager_close_requested: bool,
+    manager_should_quit: bool,
+    overlay_fps: f32,
+}
+
+pub struct PawselApp {
+    shared: Arc<Mutex<SharedState>>,
+    config_path: PathBuf,
+    watcher: AssetWatcher,
+    tray: TrayController,
+    click_through: ClickThroughController,
+    overlay_interaction: OverlayInteraction,
+    show_manager: bool,
     last_always_on_top_cmd: Option<bool>,
     should_quit: bool,
     last_frame: Instant,
     started_at: Instant,
     smoke_test_secs: Option<u64>,
+    fps_log: bool,
+    fps_window_start: Instant,
+    fps_frame_count: u32,
+    fps_log_last: Instant,
+    synced_assets_revision: u64,
+    hitbox_scratch: Vec<RectF>,
     last_window_bounds: Option<VirtualBounds>,
 }
 
@@ -94,67 +113,92 @@ impl PawselApp {
             tray.available
         );
 
-        Self {
+        let shared = Arc::new(Mutex::new(SharedState {
             config,
-            config_path,
             assets,
-            watcher,
             world,
-            tray,
-            click_through: ClickThroughController::new(),
-            backend,
-            monitors,
+            manager_state: ManagerState::default(),
             skin_textures: HashMap::new(),
             accessory_textures: HashMap::new(),
-            overlay_interaction: OverlayInteraction::default(),
-            manager_state: ManagerState::default(),
-            show_manager,
+            monitors,
+            backend,
+            tray_available: tray.available,
             pets_visible: true,
+            pending_manager_actions: Vec::new(),
+            manager_close_requested: false,
+            manager_should_quit: false,
+            overlay_fps: 60.0,
+        }));
+
+        Self {
+            shared,
+            config_path,
+            watcher,
+            tray,
+            click_through: ClickThroughController::new(),
+            overlay_interaction: OverlayInteraction::default(),
+            show_manager,
             last_always_on_top_cmd: None,
             should_quit: false,
             last_frame: now,
             started_at: now,
             smoke_test_secs: opts.smoke_test_secs,
+            fps_log: opts.fps_log,
+            fps_window_start: now,
+            fps_frame_count: 0,
+            fps_log_last: now,
+            synced_assets_revision: 0,
+            hitbox_scratch: Vec::with_capacity(8),
             last_window_bounds: Some(bounds),
         }
     }
 
-    fn ensure_textures(&mut self, ctx: &egui::Context) {
+    fn ensure_textures(&mut self, ctx: &egui::Context, shared: &mut SharedState) {
+        let rev = shared.assets.revision();
+        if self.synced_assets_revision == rev && !shared.accessory_textures.is_empty() {
+            return;
+        }
+
         let opts = TextureOptions::NEAREST;
-        let active_ids: Vec<(String, u64)> = self
+        let active_ids: Vec<(String, u64)> = shared
             .assets
             .all_skins()
             .map(|s| (s.manifest.id.clone(), s.revision))
             .collect();
 
-        for (id, rev) in active_ids {
-            let needs_upload = self
+        for (id, skin_rev) in active_ids {
+            let needs_upload = shared
                 .skin_textures
                 .get(&id)
-                .is_none_or(|(cached_rev, _)| *cached_rev != rev);
-            if needs_upload && let Some(skin) = self.assets.get_skin_exact(&id) {
+                .is_none_or(|(cached_rev, _)| *cached_rev != skin_rev);
+            if needs_upload && let Some(skin) = shared.assets.get_skin_exact(&id) {
                 let size = [skin.sheet.width() as usize, skin.sheet.height() as usize];
                 let img = ColorImage::from_rgba_unmultiplied(size, skin.sheet.as_raw());
-                let tex = ctx.load_texture(format!("skin_{id}_{rev}"), img, opts);
-                self.skin_textures.insert(id, (rev, tex));
+                let tex = ctx.load_texture(format!("skin_{id}_{skin_rev}"), img, opts);
+                shared.skin_textures.insert(id, (skin_rev, tex));
             }
         }
+        // Prune removed custom skins to prevent GPU texture leaks
+        shared
+            .skin_textures
+            .retain(|id, _| shared.assets.get_skin_exact(id).is_some());
 
         for acc in AccessoryId::ALL {
-            if acc == AccessoryId::None || self.accessory_textures.contains_key(&acc) {
+            if acc == AccessoryId::None || shared.accessory_textures.contains_key(&acc) {
                 continue;
             }
-            if let Some(rgba) = self.assets.accessory_image(acc) {
+            if let Some(rgba) = shared.assets.accessory_image(acc) {
                 let size = [rgba.width() as usize, rgba.height() as usize];
                 let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
                 let tex = ctx.load_texture(format!("acc_{acc:?}"), img, opts);
-                self.accessory_textures.insert(acc, tex);
+                shared.accessory_textures.insert(acc, tex);
             }
         }
+        self.synced_assets_revision = rev;
     }
 
-    fn persist_config(&mut self) {
-        self.config.pets = self
+    fn persist_config(&self, shared: &mut SharedState) {
+        shared.config.pets = shared
             .world
             .pets
             .iter()
@@ -165,53 +209,68 @@ impl PawselApp {
                 accessory: p.accessory,
             })
             .collect();
-        if let Err(err) = self.config.save(&self.config_path) {
+        if let Err(err) = shared.config.save(&self.config_path) {
             log::warn!("Failed to save config: {err}");
         }
     }
 
-    fn handle_tray_actions(&mut self) {
+    fn focus_or_open_manager(&mut self, ctx: &egui::Context) {
+        let mgr_id = ViewportId::from_hash_of("pawsel_manager");
+        if self.show_manager {
+            ctx.send_viewport_cmd_to(mgr_id, ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd_to(mgr_id, ViewportCommand::Focus);
+        } else {
+            self.show_manager = true;
+        }
+    }
+
+    fn handle_tray_actions(&mut self, ctx: &egui::Context, shared: &mut SharedState) {
         while let Some(action) = self.tray.poll() {
             match action {
-                TrayAction::OpenManager => self.show_manager = true,
+                TrayAction::OpenManager => {
+                    self.focus_or_open_manager(ctx);
+                }
                 TrayAction::SpawnPet => {
                     let bounds = self.current_local_bounds(None);
-                    let sp = self.manager_state.selected_species.clone();
-                    let skin = self.manager_state.selected_skin_id.clone();
-                    let acc = self.manager_state.selected_accessory;
-                    self.world
+                    let sp = shared.manager_state.selected_species.clone();
+                    let skin = shared.manager_state.selected_skin_id.clone();
+                    let acc = shared.manager_state.selected_accessory;
+                    shared
+                        .world
                         .spawn_pet(sp.display_name(), sp, skin, acc, &bounds);
-                    self.pets_visible = true;
-                    self.persist_config();
+                    shared.pets_visible = true;
+                    self.persist_config(shared);
                 }
                 TrayAction::TogglePetsVisible => {
-                    self.pets_visible = !self.pets_visible;
+                    shared.pets_visible = !shared.pets_visible;
                 }
                 TrayAction::PetAll => {
                     let mut out = Vec::new();
-                    for pet in &mut self.world.pets {
-                        fsm::trigger_pet(pet, self.world.physics.scale, &mut out);
+                    let scale = shared.world.physics.scale;
+                    for pet in &mut shared.world.pets {
+                        fsm::trigger_pet(pet, scale, &mut out);
                     }
                     for p in out {
-                        self.world.push_particle(p);
+                        shared.world.push_particle(p);
                     }
                 }
                 TrayAction::FeedAll => {
                     let mut out = Vec::new();
-                    for pet in &mut self.world.pets {
-                        fsm::trigger_feed(pet, self.world.physics.scale, &mut out);
+                    let scale = shared.world.physics.scale;
+                    for pet in &mut shared.world.pets {
+                        fsm::trigger_feed(pet, scale, &mut out);
                     }
                     for p in out {
-                        self.world.push_particle(p);
+                        shared.world.push_particle(p);
                     }
                 }
                 TrayAction::SleepAll => {
-                    for pet in &mut self.world.pets {
+                    for pet in &mut shared.world.pets {
                         fsm::trigger_sleep(pet);
                     }
                 }
                 TrayAction::TogglePause => {
-                    self.world.paused = !self.world.paused;
+                    shared.world.paused = !shared.world.paused;
                 }
                 TrayAction::Quit => {
                     self.should_quit = true;
@@ -220,22 +279,23 @@ impl PawselApp {
         }
     }
 
-    fn handle_hot_reload(&mut self) {
+    fn handle_hot_reload(&mut self, shared: &mut SharedState) {
         if let Some(evt) = self.watcher.poll() {
             match evt {
                 HotReloadEvent::Reloaded => {
-                    let reloaded = self.assets.reload_custom_skins();
-                    let msg = if self.assets.errors.is_empty() {
+                    let reloaded = shared.assets.reload_custom_skins();
+                    let msg = if shared.assets.errors.is_empty() {
                         format!("Hot-reloaded {} custom skin(s)", reloaded.len())
                     } else {
                         format!(
                             "Hot-reload completed with {} error(s); invalid skins fell back safely",
-                            self.assets.errors.len()
+                            shared.assets.errors.len()
                         )
                     };
                     log::info!("{msg}");
-                    self.manager_state.hot_reload_log.push(msg.clone());
-                    self.manager_state.status_banner = Some((msg, self.assets.errors.is_empty()));
+                    shared.manager_state.hot_reload_log.push(msg.clone());
+                    shared.manager_state.status_banner =
+                        Some((msg, shared.assets.errors.is_empty()));
                 }
                 HotReloadEvent::WatcherError(err) => {
                     log::warn!("Hot-reload watcher error: {err}");
@@ -244,54 +304,59 @@ impl PawselApp {
         }
     }
 
-    fn handle_overlay_actions(&mut self, actions: Vec<OverlayAction>) {
+    fn handle_overlay_actions(
+        &mut self,
+        ctx: &egui::Context,
+        shared: &mut SharedState,
+        actions: Vec<OverlayAction>,
+    ) {
         let mut out = Vec::new();
-        let scale = self.world.physics.scale;
-        let physics = self.world.physics.clone();
+        let scale = shared.world.physics.scale;
+        let physics = shared.world.physics.clone();
         for action in actions {
             match action {
                 OverlayAction::Pet(id) => {
-                    if let Some(pet) = self.world.get_pet_mut(id) {
+                    if let Some(pet) = shared.world.get_pet_mut(id) {
                         fsm::trigger_pet(pet, scale, &mut out);
                     }
                 }
                 OverlayAction::Feed(id) => {
-                    if let Some(pet) = self.world.get_pet_mut(id) {
+                    if let Some(pet) = shared.world.get_pet_mut(id) {
                         fsm::trigger_feed(pet, scale, &mut out);
                     }
                 }
                 OverlayAction::Sleep(id) => {
-                    if let Some(pet) = self.world.get_pet_mut(id) {
+                    if let Some(pet) = shared.world.get_pet_mut(id) {
                         fsm::trigger_sleep(pet);
                     }
                 }
                 OverlayAction::Play(id) => {
-                    if let Some(pet) = self.world.get_pet_mut(id) {
+                    if let Some(pet) = shared.world.get_pet_mut(id) {
                         fsm::trigger_play(pet, &physics, &mut out);
                     }
                 }
                 OverlayAction::PickUp(id) => {
-                    if let Some(pet) = self.world.get_pet_mut(id) {
+                    if let Some(pet) = shared.world.get_pet_mut(id) {
                         pet.vy = -physics.jump_height * 0.9;
                         pet.on_ground = false;
                         pet.state = crate::sim::PetState::Fall;
                     }
                 }
                 OverlayAction::ToggleAlwaysOnTop => {
-                    self.config.system.always_on_top = !self.config.system.always_on_top;
-                    self.persist_config();
+                    shared.config.system.always_on_top = !shared.config.system.always_on_top;
+                    self.persist_config(shared);
                 }
                 OverlayAction::HidePets => {
-                    self.pets_visible = false;
+                    shared.pets_visible = false;
                 }
                 OverlayAction::Remove(id) => {
-                    if self.world.pets.len() > 1 {
-                        self.world.remove_pet(id);
-                        self.persist_config();
+                    if shared.world.pets.len() > 1 {
+                        shared.world.remove_pet(id);
+                        self.persist_config(shared);
                     }
                 }
                 OverlayAction::OpenSettings => {
-                    self.show_manager = true;
+                    self.focus_or_open_manager(ctx);
                 }
                 OverlayAction::Quit => {
                     self.should_quit = true;
@@ -299,11 +364,43 @@ impl PawselApp {
             }
         }
         for p in out {
-            self.world.push_particle(p);
+            shared.world.push_particle(p);
         }
     }
 
-    fn handle_manager_actions(&mut self, actions: Vec<ManagerAction>) {
+    fn apply_monitor_bounds(&mut self, ctx: &egui::Context, shared: &mut SharedState) {
+        shared.monitors = platform::list_monitors();
+        let bounds = compute_target_bounds(&shared.monitors, &shared.config);
+        let ppp = ctx.pixels_per_point().max(1.0);
+        ctx.send_viewport_cmd_to(
+            ViewportId::ROOT,
+            ViewportCommand::OuterPosition(egui::Pos2::new(bounds.x / ppp, bounds.y / ppp)),
+        );
+        ctx.send_viewport_cmd_to(
+            ViewportId::ROOT,
+            ViewportCommand::InnerSize(egui::Vec2::new(
+                (bounds.width / ppp).max(320.0),
+                (bounds.height / ppp).max(240.0),
+            )),
+        );
+        let local = VirtualBounds::from_local_size(
+            (bounds.width / ppp).max(320.0),
+            (bounds.height / ppp).max(240.0),
+            0.0,
+        );
+        let scale = shared.world.physics.scale;
+        for pet in &mut shared.world.pets {
+            physics::clamp_pet_to_bounds(pet, &local, scale);
+        }
+        self.last_window_bounds = Some(local);
+    }
+
+    fn handle_manager_actions(
+        &mut self,
+        ctx: &egui::Context,
+        shared: &mut SharedState,
+        actions: Vec<ManagerAction>,
+    ) {
         for action in actions {
             match action {
                 ManagerAction::SpawnPet {
@@ -312,15 +409,15 @@ impl PawselApp {
                     accessory,
                 } => {
                     let bounds = self.current_local_bounds(None);
-                    if !self.config.system.multi_pet_mode && !self.world.pets.is_empty() {
-                        if let Some(pet) = self.world.pets.first_mut() {
+                    if !shared.config.system.multi_pet_mode && !shared.world.pets.is_empty() {
+                        if let Some(pet) = shared.world.pets.first_mut() {
                             pet.name = species.display_name();
                             pet.species = species;
                             pet.skin_id = skin_id;
                             pet.accessory = accessory;
                         }
                     } else {
-                        self.world.spawn_pet(
+                        shared.world.spawn_pet(
                             species.display_name(),
                             species,
                             skin_id,
@@ -328,14 +425,15 @@ impl PawselApp {
                             &bounds,
                         );
                     }
-                    self.persist_config();
+                    shared.pets_visible = true;
+                    self.persist_config(shared);
                 }
                 ManagerAction::RemovePet(id) => {
-                    if self.world.pets.len() > 1 {
-                        self.world.remove_pet(id);
-                        self.persist_config();
+                    if shared.world.pets.len() > 1 {
+                        shared.world.remove_pet(id);
+                        self.persist_config(shared);
                     } else {
-                        self.manager_state.status_banner = Some((
+                        shared.manager_state.status_banner = Some((
                             "At least one pet must stay on the desktop.".to_string(),
                             false,
                         ));
@@ -346,7 +444,17 @@ impl PawselApp {
                     skin_id,
                     accessory,
                 } => {
-                    let applied_name = if let Some(pet) = self.world.get_pet_mut(pet_id) {
+                    let new_species = shared
+                        .assets
+                        .get_skin_exact(&skin_id)
+                        .map(|s| s.species.clone());
+                    let applied_name = if let Some(pet) = shared.world.get_pet_mut(pet_id) {
+                        if let Some(sp) = new_species {
+                            if pet.name == pet.species.display_name() {
+                                pet.name = sp.display_name();
+                            }
+                            pet.species = sp;
+                        }
                         pet.skin_id = skin_id.clone();
                         pet.accessory = accessory;
                         Some(pet.name.clone())
@@ -354,106 +462,113 @@ impl PawselApp {
                         None
                     };
                     if let Some(name) = applied_name {
-                        self.persist_config();
-                        self.manager_state.status_banner =
+                        self.persist_config(shared);
+                        shared.manager_state.status_banner =
                             Some((format!("Applied skin '{skin_id}' to {name}"), true));
                     }
                 }
                 ManagerAction::SaveEditorSkin => {
-                    let (manifest, sheet) = self.manager_state.editor.build_sprite_sheet();
+                    let (manifest, sheet) = shared.manager_state.editor.build_sprite_sheet();
                     let id = manifest.id.clone();
-                    match self.assets.save_custom_skin(&manifest, &sheet) {
+                    match shared.assets.save_custom_skin(&manifest, &sheet) {
                         Ok(dir) => {
-                            self.manager_state.selected_skin_id = id.clone();
-                            self.manager_state.editor.dirty = false;
-                            self.manager_state.editor.status_message =
+                            shared.manager_state.selected_skin_id = id.clone();
+                            shared.manager_state.editor.dirty = false;
+                            shared.manager_state.editor.status_message =
                                 Some((format!("Saved to {} & hot-reloaded!", dir.display()), true));
-                            self.manager_state
+                            shared
+                                .manager_state
                                 .hot_reload_log
                                 .push(format!("Saved custom skin '{id}'"));
-                            if let Some(pid) = self.manager_state.selected_pet_id
-                                && let Some(pet) = self.world.get_pet_mut(pid)
+                            if let Some(pid) = shared.manager_state.selected_pet_id
+                                && let Some(pet) = shared.world.get_pet_mut(pid)
                             {
                                 pet.skin_id = id;
                             }
-                            self.persist_config();
+                            self.persist_config(shared);
                         }
                         Err(err) => {
-                            self.manager_state.editor.status_message = Some((err, false));
+                            shared.manager_state.editor.status_message = Some((err, false));
                         }
                     }
                 }
                 ManagerAction::ImportSpriteFile(path) => {
-                    match self.assets.import_sprite_file(&path) {
+                    match shared.assets.import_sprite_file(&path) {
                         Ok(id) => {
-                            self.manager_state.selected_skin_id = id.clone();
-                            self.manager_state.status_banner =
+                            shared.manager_state.selected_skin_id = id.clone();
+                            shared.manager_state.status_banner =
                                 Some((format!("Imported custom skin '{id}' successfully!"), true));
                         }
                         Err(err) => {
-                            self.manager_state.status_banner =
+                            shared.manager_state.status_banner =
                                 Some((format!("Import failed: {err}"), false));
                         }
                     }
                 }
                 ManagerAction::OpenSkinsFolder => {
-                    if let Err(err) = platform::open_folder(&self.assets.custom_dir) {
-                        self.manager_state.status_banner = Some((err, false));
+                    if let Err(err) = platform::open_folder(&shared.assets.custom_dir) {
+                        shared.manager_state.status_banner = Some((err, false));
                     }
                 }
                 ManagerAction::TriggerReload => {
-                    let list = self.assets.reload_custom_skins();
+                    let list = shared.assets.reload_custom_skins();
                     let msg = format!(
                         "Reloaded {} custom skin(s) ({} error(s))",
                         list.len(),
-                        self.assets.errors.len()
+                        shared.assets.errors.len()
                     );
-                    self.manager_state.hot_reload_log.push(msg.clone());
-                    self.manager_state.status_banner = Some((msg, self.assets.errors.is_empty()));
+                    shared.manager_state.hot_reload_log.push(msg.clone());
+                    shared.manager_state.status_banner =
+                        Some((msg, shared.assets.errors.is_empty()));
                 }
                 ManagerAction::ToggleAutostart(enabled) => match platform::set_autostart(enabled) {
                     Ok(()) => {
-                        self.persist_config();
+                        self.persist_config(shared);
                     }
                     Err(err) => {
-                        self.manager_state.status_banner = Some((err, false));
+                        shared.manager_state.status_banner = Some((err, false));
                     }
                 },
                 ManagerAction::SaveConfig => {
-                    self.persist_config();
+                    shared.config.sanitize();
+                    shared.world.physics = shared.config.physics.clone();
+                    self.persist_config(shared);
                 }
                 ManagerAction::ResetPhysicsDefaults => {
-                    self.config.physics = Default::default();
-                    self.world.physics = self.config.physics.clone();
-                    self.persist_config();
+                    shared.config.physics = Default::default();
+                    shared.world.physics = shared.config.physics.clone();
+                    self.persist_config(shared);
                 }
                 ManagerAction::ExportSkinToCustom(skin_id) => {
-                    if let Some(skin) = self.assets.get_skin_exact(&skin_id).cloned() {
+                    if let Some(skin) = shared.assets.get_skin_exact(&skin_id).cloned() {
                         let mut manifest = skin.manifest;
                         if !skin.is_custom {
                             manifest.id = format!("{}_copy", manifest.id);
                             manifest.name = format!("{} Copy", manifest.name);
                         }
-                        match self.assets.save_custom_skin(&manifest, &skin.sheet) {
+                        match shared.assets.save_custom_skin(&manifest, &skin.sheet) {
                             Ok(dir) => {
-                                self.manager_state.status_banner =
+                                shared.manager_state.status_banner =
                                     Some((format!("Exported skin to {}", dir.display()), true));
                             }
                             Err(err) => {
-                                self.manager_state.status_banner = Some((err, false));
+                                shared.manager_state.status_banner = Some((err, false));
                             }
                         }
                     }
                 }
                 ManagerAction::TogglePause => {
-                    self.world.paused = !self.world.paused;
+                    shared.world.paused = !shared.world.paused;
                 }
                 ManagerAction::TogglePetsVisible => {
-                    self.pets_visible = !self.pets_visible;
+                    shared.pets_visible = !shared.pets_visible;
                 }
                 ManagerAction::SetAlwaysOnTop(enabled) => {
-                    self.config.system.always_on_top = enabled;
-                    self.persist_config();
+                    shared.config.system.always_on_top = enabled;
+                    self.persist_config(shared);
+                }
+                ManagerAction::UpdateMonitorBounds => {
+                    self.apply_monitor_bounds(ctx, shared);
                 }
                 ManagerAction::QuitApp => {
                     self.should_quit = true;
@@ -475,52 +590,58 @@ impl PawselApp {
         VirtualBounds::from_local_size(1280.0, 720.0, 0.0)
     }
 
-    fn sync_click_through(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    fn sync_click_through(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+        shared: &SharedState,
+    ) {
         let Ok(wh) = frame.window_handle() else {
             return;
         };
         let handle = wh.as_raw();
-        let always_on_top = self.config.system.always_on_top;
+        let always_on_top = shared.config.system.always_on_top;
         if self.last_always_on_top_cmd != Some(always_on_top) {
             let level = if always_on_top {
                 egui::WindowLevel::AlwaysOnTop
             } else {
                 egui::WindowLevel::Normal
             };
-            ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(level));
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(level));
             self.last_always_on_top_cmd = Some(always_on_top);
         }
         self.click_through.apply_window_hints(handle, always_on_top);
 
-        let rects: Vec<RectF> = if self.pets_visible {
-            let mut r: Vec<RectF> = self
-                .world
-                .pets
-                .iter()
-                .map(|p| p.hitbox(self.world.physics.scale).expand(4.0))
-                .collect();
+        self.hitbox_scratch.clear();
+        if shared.pets_visible {
+            let scale = shared.world.physics.scale;
+            self.hitbox_scratch.extend(
+                shared
+                    .world
+                    .pets
+                    .iter()
+                    .map(|p| p.hitbox(scale).expand(6.0)),
+            );
             if let Some(menu_r) = self.overlay_interaction.context_menu_rect {
-                r.push(menu_r.expand(2.0));
+                self.hitbox_scratch.push(menu_r.expand(2.0));
             }
-            r
-        } else {
-            Vec::new()
-        };
+        }
 
-        let full_interactive = self.pets_visible && self.overlay_interaction.dragging_pet.is_some();
+        let full_interactive =
+            shared.pets_visible && self.overlay_interaction.dragging_pet.is_some();
         let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
         let vp_size = ctx.input(|i| i.viewport_rect().size());
         let ppp = ctx.pixels_per_point();
 
         if let Some(passthrough) = self.click_through.sync_input_regions(
             handle,
-            &rects,
+            &self.hitbox_scratch,
             ppp,
             (vp_size.x, vp_size.y),
             full_interactive,
             cursor,
         ) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::MousePassthrough(passthrough));
+            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(passthrough));
         }
     }
 }
@@ -533,21 +654,34 @@ impl eframe::App for PawselApp {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.1);
+        let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
+
+        // Rolling overlay FPS tracker
+        self.fps_frame_count += 1;
+        let fps_elapsed = now.duration_since(self.fps_window_start);
+        let mut updated_fps = None;
+        if fps_elapsed >= Duration::from_secs(1) {
+            let fps = self.fps_frame_count as f32 / fps_elapsed.as_secs_f32().max(0.001);
+            updated_fps = Some(fps);
+            self.fps_window_start = now;
+            self.fps_frame_count = 0;
+        }
 
         if let Some(secs) = self.smoke_test_secs
             && self.started_at.elapsed() >= Duration::from_secs(secs)
         {
+            let shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             log::info!(
-                "Smoke test completed cleanly after {secs}s | pets={} | particles={} | backend={} | click_through_active={} | manager_open={}",
-                self.world.pets.len(),
-                self.world.particles.len(),
-                self.backend.display_name(),
+                "Smoke test completed cleanly after {secs}s | pets={} | particles={} | fps={:.1} | backend={} | click_through_active={} | manager_open={}",
+                shared.world.pets.len(),
+                shared.world.particles.len(),
+                shared.overlay_fps,
+                shared.backend.display_name(),
                 self.click_through.click_through_active(),
                 self.show_manager
             );
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
             return;
         }
 
@@ -556,39 +690,92 @@ impl eframe::App for PawselApp {
             self.should_quit = true;
         }
 
-        self.handle_tray_actions();
-        self.handle_hot_reload();
-        if self.should_quit {
-            self.persist_config();
-            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            return;
-        }
-
-        self.ensure_textures(&ctx);
-
         let vp_size = ctx.input(|i| i.viewport_rect().size());
         let local_bounds = self.current_local_bounds(Some((vp_size.x, vp_size.y)));
         self.last_window_bounds = Some(local_bounds.clone());
-
         let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
-        self.world.step(dt, &local_bounds, cursor);
 
-        if self.pets_visible {
+        let shared_arc = Arc::clone(&self.shared);
+        let mut shared = shared_arc.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(fps) = updated_fps {
+            shared.overlay_fps = fps;
+            if self.fps_log && now.duration_since(self.fps_log_last) >= Duration::from_secs(2) {
+                log::info!(
+                    "Overlay tick | fps={fps:.1} | pets={} | particles={} | manager_open={}",
+                    shared.world.pets.len(),
+                    shared.world.particles.len(),
+                    self.show_manager
+                );
+                self.fps_log_last = now;
+            }
+        }
+
+        // Drain actions / close / quit flags queued by the deferred Manager viewport
+        if shared.manager_should_quit {
+            shared.manager_should_quit = false;
+            self.should_quit = true;
+        }
+        if shared.manager_close_requested {
+            shared.manager_close_requested = false;
+            if shared.config.system.close_to_tray && shared.tray_available {
+                self.show_manager = false;
+            } else {
+                self.should_quit = true;
+            }
+        }
+        let pending_mgr = std::mem::take(&mut shared.pending_manager_actions);
+        if !pending_mgr.is_empty() {
+            self.handle_manager_actions(&ctx, &mut shared, pending_mgr);
+        }
+
+        self.handle_tray_actions(&ctx, &mut shared);
+        self.handle_hot_reload(&mut shared);
+        if self.should_quit {
+            self.persist_config(&mut shared);
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
+
+        self.ensure_textures(&ctx, &mut shared);
+        shared.world.step(dt, &local_bounds, cursor);
+
+        if shared.pets_visible {
+            let always_on_top = shared.config.system.always_on_top;
+            let SharedState {
+                world,
+                assets,
+                skin_textures,
+                accessory_textures,
+                ..
+            } = &mut *shared;
             let overlay_actions = overlay::render_overlay(
                 ui,
-                &mut self.world,
-                &self.assets,
-                &self.skin_textures,
-                &self.accessory_textures,
+                world,
+                assets,
+                skin_textures,
+                accessory_textures,
                 &mut self.overlay_interaction,
-                self.config.system.always_on_top,
+                always_on_top,
                 dt,
             );
-            self.handle_overlay_actions(overlay_actions);
+            if !overlay_actions.is_empty() {
+                self.handle_overlay_actions(&ctx, &mut shared, overlay_actions);
+            }
         }
-        self.sync_click_through(&ctx, frame);
 
-        // Secondary dark-themed Customization Manager viewport
+        self.sync_click_through(&ctx, frame, &shared);
+
+        let interval_ms = if !shared.pets_visible {
+            100
+        } else if shared.world.paused {
+            50
+        } else {
+            16
+        };
+        drop(shared);
+
+        // Secondary dark-themed Customization Manager as an independent DEFERRED viewport
+        // so focusing/minimizing it never blocks or throttles the overlay viewport.
         if self.show_manager {
             let mgr_id = ViewportId::from_hash_of("pawsel_manager");
             let builder = ViewportBuilder::default()
@@ -598,55 +785,72 @@ impl eframe::App for PawselApp {
                 .with_decorations(true)
                 .with_transparent(false);
 
-            let mut pending_actions = Vec::new();
-            let mut close_requested = false;
-
-            ctx.show_viewport_immediate(mgr_id, builder, |mgr_ui, _class| {
+            let shared_ref = Arc::clone(&self.shared);
+            ctx.show_viewport_deferred(mgr_id, builder, move |mgr_ui, _class| {
                 let vctx = mgr_ui.ctx().clone();
-                if vctx.input(|i| i.viewport().close_requested()) {
-                    close_requested = true;
-                }
-                if vctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Q)) {
-                    self.should_quit = true;
-                }
-                pending_actions = manager::render_manager(
-                    mgr_ui,
-                    &mut self.manager_state,
-                    &mut self.config,
-                    &mut self.world,
-                    &self.assets,
-                    &self.skin_textures,
-                    &self.accessory_textures,
-                    &self.monitors,
-                    self.backend,
-                    self.tray.available,
-                    self.pets_visible,
-                    dt,
-                );
-            });
+                let close_req = vctx.input(|i| i.viewport().close_requested());
+                let quit_req = vctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Q));
+                let is_focused = vctx.input(|i| i.viewport().focused == Some(true));
+                let is_minimized = vctx.input(|i| i.viewport().minimized == Some(true));
+                let mgr_dt = vctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
 
-            if close_requested {
-                if self.config.system.close_to_tray && self.tray.available {
-                    self.show_manager = false;
-                } else {
-                    self.should_quit = true;
+                let (has_actions, animate_preview) = {
+                    let mut st = shared_ref.lock().unwrap_or_else(|e| e.into_inner());
+                    if close_req {
+                        st.manager_close_requested = true;
+                    }
+                    if quit_req {
+                        st.manager_should_quit = true;
+                    }
+                    let tray_available = st.tray_available;
+                    let pets_visible = st.pets_visible;
+                    let backend = st.backend;
+                    let overlay_fps = st.overlay_fps;
+                    let SharedState {
+                        manager_state,
+                        config,
+                        world,
+                        assets,
+                        skin_textures,
+                        accessory_textures,
+                        monitors,
+                        pending_manager_actions,
+                        ..
+                    } = &mut *st;
+
+                    let actions = manager::render_manager(
+                        mgr_ui,
+                        manager_state,
+                        config,
+                        world,
+                        assets,
+                        skin_textures,
+                        accessory_textures,
+                        monitors,
+                        backend,
+                        tray_available,
+                        pets_visible,
+                        overlay_fps,
+                        mgr_dt,
+                    );
+                    let had = !actions.is_empty() || close_req || quit_req;
+                    pending_manager_actions.extend(actions);
+                    let anim_tab =
+                        matches!(manager_state.tab, ManagerTab::ChoosePet | ManagerTab::Skins);
+                    (had, anim_tab)
+                };
+
+                if has_actions {
+                    vctx.request_repaint_of(ViewportId::ROOT);
                 }
-            }
-            self.handle_manager_actions(pending_actions);
-            if self.should_quit {
-                self.persist_config();
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                return;
-            }
+                if is_focused && !is_minimized && animate_preview {
+                    vctx.request_repaint_after_for(Duration::from_millis(50), mgr_id);
+                }
+            });
         }
 
-        // Efficient frame pacing: 30 FPS when calm, 60 FPS when dragging/interacting
-        let interval_ms = if self.overlay_interaction.dragging_pet.is_some() || self.show_manager {
-            16
-        } else {
-            33
-        };
-        ctx.request_repaint_after(Duration::from_millis(interval_ms));
+        // Independent overlay repaint tick (never gated on Manager focus)
+        ctx.request_repaint_after_for(Duration::from_millis(interval_ms), ViewportId::ROOT);
     }
 }
 
@@ -670,6 +874,3 @@ pub fn compute_target_bounds(monitors: &[MonitorRect], config: &AppConfig) -> Vi
     };
     VirtualBounds::from_monitors(&selected, config.physics.snap_to_taskbar)
 }
-
-#[allow(dead_code)]
-fn _unused_pet_id(_: PetId) {}

@@ -48,6 +48,7 @@ pub enum ManagerAction {
     TogglePause,
     TogglePetsVisible,
     SetAlwaysOnTop(bool),
+    UpdateMonitorBounds,
     QuitApp,
 }
 
@@ -64,6 +65,7 @@ pub struct ManagerState {
     pub hot_reload_log: Vec<String>,
     pub editor: PixelEditorState,
     editor_stroke_active: bool,
+    theme_applied: bool,
 }
 
 impl Default for ManagerState {
@@ -81,6 +83,7 @@ impl Default for ManagerState {
             hot_reload_log: Vec::new(),
             editor: PixelEditorState::default(),
             editor_stroke_active: false,
+            theme_applied: false,
         }
     }
 }
@@ -98,12 +101,16 @@ pub fn render_manager(
     backend: SessionBackend,
     tray_available: bool,
     pets_visible: bool,
+    overlay_fps: f32,
     dt: f32,
 ) -> Vec<ManagerAction> {
     let ctx = root_ui.ctx().clone();
     let mut actions = Vec::new();
     state.preview_time += dt;
-    theme::apply_dark_theme(&ctx);
+    if !state.theme_applied || ctx.global_style().visuals.window_fill != theme::BG_CANVAS {
+        theme::apply_dark_theme(&ctx);
+        state.theme_applied = true;
+    }
 
     if state.selected_pet_id.is_none()
         || !world
@@ -287,6 +294,8 @@ pub fn render_manager(
                     monitors,
                     backend,
                     tray_available,
+                    world.pets.len(),
+                    overlay_fps,
                     &mut actions,
                 ),
             });
@@ -300,7 +309,7 @@ fn render_choose_pet(
     ui: &mut egui::Ui,
     state: &mut ManagerState,
     config: &mut AppConfig,
-    world: &PetWorld,
+    world: &mut PetWorld,
     assets: &AssetManager,
     skin_textures: &HashMap<String, (u64, TextureHandle)>,
     accessory_textures: &HashMap<AccessoryId, TextureHandle>,
@@ -455,6 +464,8 @@ fn render_choose_pet(
                             )
                             .changed()
                         {
+                            config.sanitize();
+                            world.physics.scale = config.physics.scale;
                             actions.push(ManagerAction::SaveConfig);
                         }
                         ui.label(
@@ -609,6 +620,7 @@ fn render_skins(
                         for kind in [
                             AnimationKind::Idle,
                             AnimationKind::Walk,
+                            AnimationKind::Jump,
                             AnimationKind::Play,
                             AnimationKind::Eat,
                             AnimationKind::Sleep,
@@ -650,6 +662,9 @@ fn render_skins(
                                     .clicked()
                                 {
                                     state.selected_pet_id = Some(pet.id);
+                                    state.selected_species = pet.species.clone();
+                                    state.selected_skin_id = pet.skin_id.clone();
+                                    state.selected_accessory = pet.accessory;
                                 }
                             }
                         });
@@ -810,12 +825,12 @@ fn render_skins(
             ui.add_space(16.0);
             ui.horizontal(|ui| {
                 let apply_btn = egui::Button::new(
-                    RichText::new("Apply Skin")
+                    RichText::new("Apply Skin & Accessory")
                         .strong()
                         .color(Color32::from_rgb(10, 20, 14)),
                 )
                 .fill(theme::ACCENT_GREEN)
-                .min_size(Vec2::new(130.0, 34.0));
+                .min_size(Vec2::new(165.0, 34.0));
                 if ui.add(apply_btn).clicked()
                     && let Some(pid) = state.selected_pet_id
                 {
@@ -913,14 +928,26 @@ fn render_pixel_editor(
                         Color32::from_rgba_unmultiplied(px[0], px[1], px[2], px[3]),
                     );
                 }
-                if state.editor.show_grid {
-                    painter.rect_stroke(
-                        pr,
-                        CornerRadius::ZERO,
-                        Stroke::new(0.4, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
-                        egui::StrokeKind::Inside,
-                    );
-                }
+            }
+        }
+        if state.editor.show_grid {
+            let grid_stroke = Stroke::new(0.5, Color32::from_rgba_unmultiplied(255, 255, 255, 20));
+            for i in 0..=FRAME_SIZE {
+                let off = i as f32 * cell;
+                painter.line_segment(
+                    [
+                        Pos2::new(rect.min.x + off, rect.min.y),
+                        Pos2::new(rect.min.x + off, rect.max.y),
+                    ],
+                    grid_stroke,
+                );
+                painter.line_segment(
+                    [
+                        Pos2::new(rect.min.x, rect.min.y + off),
+                        Pos2::new(rect.max.x, rect.min.y + off),
+                    ],
+                    grid_stroke,
+                );
             }
         }
         painter.rect_stroke(
@@ -1161,12 +1188,16 @@ fn render_physics(
             ui.separator();
             ui.add_space(8.0);
 
-            changed |= ui
+            let taskbar_changed = ui
                 .checkbox(
                     &mut config.physics.snap_to_taskbar,
                     "Snap to Taskbar (walk on bottom work area)",
                 )
                 .changed();
+            changed |= taskbar_changed;
+            if taskbar_changed {
+                actions.push(ManagerAction::UpdateMonitorBounds);
+            }
             changed |= ui
                 .checkbox(
                     &mut config.physics.walk_on_window_ledges,
@@ -1214,6 +1245,8 @@ fn render_settings(
     monitors: &[MonitorRect],
     backend: SessionBackend,
     tray_available: bool,
+    active_pets: usize,
+    overlay_fps: f32,
     actions: &mut Vec<ManagerAction>,
 ) {
     ui.heading(
@@ -1265,6 +1298,7 @@ fn render_settings(
                             .clicked()
                         {
                             config.system.monitor_selection = MonitorSelection::Primary;
+                            actions.push(ManagerAction::UpdateMonitorBounds);
                             actions.push(ManagerAction::SaveConfig);
                         }
                         if ui
@@ -1275,6 +1309,7 @@ fn render_settings(
                             .clicked()
                         {
                             config.system.monitor_selection = MonitorSelection::All;
+                            actions.push(ManagerAction::UpdateMonitorBounds);
                             actions.push(ManagerAction::SaveConfig);
                         }
                         for m in monitors {
@@ -1287,6 +1322,7 @@ fn render_settings(
                                 .clicked()
                             {
                                 config.system.monitor_selection = target;
+                                actions.push(ManagerAction::UpdateMonitorBounds);
                                 actions.push(ManagerAction::SaveConfig);
                             }
                         }
@@ -1324,6 +1360,9 @@ fn render_settings(
                 } else {
                     "Unavailable (fallback mode)"
                 }
+            ));
+            ui.label(format!(
+                "Overlay Performance: ~{overlay_fps:.1} FPS  •  Active Pets: {active_pets}"
             ));
             ui.label(format!("Custom Skins Dir: {}", assets.custom_dir.display()));
             ui.add_space(6.0);

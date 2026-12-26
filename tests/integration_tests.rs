@@ -471,3 +471,202 @@ fn hot_reload_watcher_detects_custom_skin_write() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn walk_pose_has_tilt_and_no_high_jump_and_jump_state_arcs() {
+    // Walk pose must have subtle waddle tilt and tiny step bob (NOT a high hop)
+    let walk_a = compute_anim_pose(AnimationKind::Walk, 0.2, 1.0, true);
+    let walk_b = compute_anim_pose(AnimationKind::Walk, 0.5, 1.0, true);
+    assert!(
+        walk_a.offset_y.abs() <= 0.04 && walk_b.offset_y.abs() <= 0.04,
+        "Walk must not hop high (got {}, {})",
+        walk_a.offset_y,
+        walk_b.offset_y
+    );
+    assert!(
+        walk_a.rotation_rad.abs() > 0.01 || walk_b.rotation_rad.abs() > 0.01,
+        "Walk must include gentle waddle tilt"
+    );
+
+    // Jump state launches upward with takeoff stretch, emits dust, and lands cleanly with squash
+    let bounds = VirtualBounds::from_local_size(1280.0, 720.0, 40.0);
+    let physics = PhysicsConfig::default();
+    let mut world = PetWorld::new(physics.clone(), 99);
+    let pid = world.spawn_pet(
+        "Bunny".to_string(),
+        SpeciesId::Bunny,
+        "classic_white".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+    let floor_y = world.get_pet(pid).unwrap().y;
+    let mut out = Vec::new();
+    {
+        let PetWorld { pets, rng, .. } = &mut world;
+        let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+        fsm::trigger_jump(pet, &physics, rng, &mut out);
+        assert_eq!(pet.state, PetState::Jump);
+        assert!(pet.vy < -150.0);
+        assert!(pet.squash > 1.15);
+    }
+    assert!(out.iter().any(|p| p.kind == ParticleKind::Dust));
+
+    let mut min_y = floor_y;
+    let mut landed = false;
+    for _ in 0..120 {
+        world.step(0.016, &bounds, None);
+        let p = world.get_pet(pid).unwrap();
+        min_y = min_y.min(p.y);
+        if p.on_ground && p.state == PetState::Idle {
+            landed = true;
+            break;
+        }
+    }
+    assert!(
+        min_y < floor_y - 20.0,
+        "Jump must arc upward above the floor"
+    );
+    assert!(landed, "Jump must land and transition back to Idle");
+}
+
+#[test]
+fn idle_breathing_and_look_around() {
+    let mut min_sy = f32::INFINITY;
+    let mut max_sy = f32::NEG_INFINITY;
+    for i in 0..60 {
+        let pose = compute_anim_pose(AnimationKind::Idle, i as f32 * 0.1, 1.0, true);
+        assert_eq!(pose.offset_y, 0.0);
+        assert_eq!(pose.rotation_rad, 0.0);
+        min_sy = min_sy.min(pose.scale_y);
+        max_sy = max_sy.max(pose.scale_y);
+    }
+    assert!(min_sy >= 0.96 && max_sy <= 1.04 && max_sy > min_sy + 0.03);
+
+    // Idle pet periodically changes facing direction
+    let bounds = VirtualBounds::from_local_size(800.0, 600.0, 40.0);
+    let physics = PhysicsConfig {
+        idle_snooze_timer: 120.0,
+        ..Default::default()
+    };
+    let mut world = PetWorld::new(physics, 7);
+    let pid = world.spawn_pet(
+        "Cat".to_string(),
+        SpeciesId::Cat,
+        "ginger_tabby".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+    let initial_facing = {
+        let p = world.get_pet_mut(pid).unwrap();
+        p.state = PetState::Idle;
+        p.state_timer = 30.0;
+        p.look_cooldown = 0.05;
+        p.facing
+    };
+    let mut saw_flip = false;
+    for _ in 0..300 {
+        world.step(0.04, &bounds, None);
+        if world.get_pet(pid).unwrap().facing != initial_facing {
+            saw_flip = true;
+            break;
+        }
+    }
+    assert!(saw_flip, "Idle pet should periodically look around");
+}
+
+#[test]
+fn x11_shape_throttling_logic() {
+    use pawsel::platform::{SHAPE_MIN_INTERVAL, should_update_input_shape};
+
+    let base = [(100, 100, 72, 72)];
+    // First call must always update
+    assert!(should_update_input_shape(
+        false,
+        false,
+        false,
+        (1920, 1080),
+        (1920, 1080),
+        &[],
+        &base,
+        Duration::ZERO
+    ));
+    // Tiny movement (<5 px) even after interval must NOT update
+    assert!(!should_update_input_shape(
+        true,
+        false,
+        false,
+        (1920, 1080),
+        (1920, 1080),
+        &base,
+        &[(103, 102, 72, 72)],
+        SHAPE_MIN_INTERVAL + Duration::from_millis(10)
+    ));
+    // Large movement (>=5 px) BEFORE interval must NOT update
+    assert!(!should_update_input_shape(
+        true,
+        false,
+        false,
+        (1920, 1080),
+        (1920, 1080),
+        &base,
+        &[(112, 100, 72, 72)],
+        Duration::from_millis(16)
+    ));
+    // Large movement (>=5 px) AT/AFTER interval MUST update
+    assert!(should_update_input_shape(
+        true,
+        false,
+        false,
+        (1920, 1080),
+        (1920, 1080),
+        &base,
+        &[(105, 100, 72, 72)],
+        SHAPE_MIN_INTERVAL
+    ));
+    // Drag mode toggle or pet count change updates immediately
+    assert!(should_update_input_shape(
+        true,
+        false,
+        true,
+        (1920, 1080),
+        (1920, 1080),
+        &base,
+        &base,
+        Duration::ZERO
+    ));
+    assert!(should_update_input_shape(
+        true,
+        false,
+        false,
+        (1920, 1080),
+        (1920, 1080),
+        &base,
+        &[(100, 100, 72, 72), (200, 100, 72, 72)],
+        Duration::ZERO
+    ));
+}
+
+#[test]
+fn single_frame_png_import_and_corrupt_rejection() {
+    let dir = unique_temp_dir("png_import");
+    let mut mgr = AssetManager::new(dir.clone());
+
+    // 64x64 single-frame sprite must import as 1 frame with procedural animation enabled
+    let single = dir.join("my_hero.png");
+    RgbaImage::new(64, 64).save(&single).unwrap();
+    let id = mgr
+        .import_sprite_file(&single)
+        .expect("64x64 single-frame PNG should import cleanly");
+    let skin = mgr.get_skin_exact(&id).expect("Imported skin must exist");
+    assert_eq!(skin.manifest.frame_width, 64);
+    assert_eq!(skin.manifest.frame_height, 64);
+    assert!(skin.uses_procedural_anim(AnimationKind::Walk));
+    assert!(skin.uses_procedural_anim(AnimationKind::Jump));
+
+    // Corrupt/empty PNG must return Err without panicking
+    let corrupt = dir.join("broken.png");
+    fs::write(&corrupt, b"not a png").unwrap();
+    assert!(mgr.import_sprite_file(&corrupt).is_err());
+
+    let _ = fs::remove_dir_all(&dir);
+}

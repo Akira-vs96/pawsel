@@ -368,6 +368,7 @@ pub enum AnimationKind {
     Pet,
     Play,
     Drag,
+    Jump,
 }
 
 impl AnimationKind {
@@ -390,6 +391,7 @@ impl AnimationKind {
             AnimationKind::Pet => "Pet",
             AnimationKind::Play => "Play",
             AnimationKind::Drag => "Drag",
+            AnimationKind::Jump => "Jump",
         }
     }
 
@@ -402,6 +404,7 @@ impl AnimationKind {
             AnimationKind::Pet => "pet",
             AnimationKind::Play => "play",
             AnimationKind::Drag => "drag",
+            AnimationKind::Jump => "jump",
         }
     }
 
@@ -414,6 +417,7 @@ impl AnimationKind {
             AnimationKind::Pet => 4,
             AnimationKind::Play => 5,
             AnimationKind::Drag => 6,
+            AnimationKind::Jump => 7,
         }
     }
 
@@ -426,6 +430,7 @@ impl AnimationKind {
             AnimationKind::Pet => 3,
             AnimationKind::Play => 2,
             AnimationKind::Drag => 2,
+            AnimationKind::Jump => 2,
         }
     }
 
@@ -438,6 +443,7 @@ impl AnimationKind {
             AnimationKind::Pet => 5.0,
             AnimationKind::Play => 6.0,
             AnimationKind::Drag => 5.0,
+            AnimationKind::Jump => 6.0,
         }
     }
 }
@@ -459,7 +465,13 @@ impl LoadedSkin {
         if let Some(clip) = self.manifest.animations.get(kind.key()) {
             return clip.clone();
         }
-        // Fallback for optional play/drag animations
+        // Fallback for Jump -> Play -> Idle so existing 7-row sheets work seamlessly
+        if kind == AnimationKind::Jump
+            && let Some(clip) = self.manifest.animations.get("play")
+        {
+            return clip.clone();
+        }
+        // Fallback for optional play/drag/jump animations
         if let Some(clip) = self.manifest.animations.get("idle") {
             return clip.clone();
         }
@@ -468,6 +480,12 @@ impl LoadedSkin {
             frames: 1,
             fps: 2.0,
         }
+    }
+
+    /// Returns true when the skin should use enhanced procedural animation
+    /// (either marked procedural or the requested animation clip has only 1 frame).
+    pub fn uses_procedural_anim(&self, kind: AnimationKind) -> bool {
+        self.procedural_anim || self.clip(kind).frames <= 1
     }
 
     pub fn frame_uv(&self, kind: AnimationKind, time_secs: f32) -> ([f32; 2], [f32; 2], u32) {
@@ -751,6 +769,10 @@ impl AssetManager {
             .expect("Built-in skins are always present")
     }
 
+    pub fn revision(&self) -> u64 {
+        self.next_revision
+    }
+
     pub fn get_skin(&self, skin_id: &str) -> &LoadedSkin {
         self.skins
             .get(skin_id)
@@ -802,6 +824,7 @@ impl AssetManager {
         let mut reloaded_ids = Vec::new();
         self.errors.clear();
         self.skins.retain(|_, s| !s.is_custom);
+        self.next_revision += 1;
 
         if !self.custom_dir.exists() {
             return reloaded_ids;
@@ -865,6 +888,16 @@ impl AssetManager {
             path: sheet_path.clone(),
             message: format!("Failed to decode PNG sprite sheet: {e}"),
         })?;
+        if dyn_img.width() > 4096 || dyn_img.height() > 4096 {
+            return Err(AssetError {
+                path: sheet_path.clone(),
+                message: format!(
+                    "Sprite sheet dimensions {}x{} exceed 4096x4096 limit",
+                    dyn_img.width(),
+                    dyn_img.height()
+                ),
+            });
+        }
         let sheet = dyn_img.to_rgba8();
         manifest::validate_manifest_against_sheet(&manifest, sheet.width(), sheet.height())
             .map_err(|e| AssetError {
@@ -930,13 +963,18 @@ impl AssetManager {
             let img = image::open(file_path)
                 .map_err(|e| format!("Invalid PNG image: {e}"))?
                 .to_rgba8();
-            if img.width() < FRAME_SIZE || img.height() < FRAME_SIZE {
+            if img.width() > 4096 || img.height() > 4096 {
                 return Err(format!(
-                    "PNG is too small ({}x{}). Minimum is {}x{} px.",
+                    "PNG is too large ({}x{}). Maximum supported size is 4096x4096 px.",
                     img.width(),
-                    img.height(),
-                    FRAME_SIZE,
-                    FRAME_SIZE
+                    img.height()
+                ));
+            }
+            if img.width() < 8 || img.height() < 8 {
+                return Err(format!(
+                    "PNG is too small ({}x{}). Minimum is 8x8 px.",
+                    img.width(),
+                    img.height()
                 ));
             }
             let stem = file_path
@@ -944,29 +982,44 @@ impl AssetManager {
                 .and_then(|s| s.to_str())
                 .unwrap_or("imported_pet");
             let id = sanitize_id(stem);
-            let cols = (img.width() / FRAME_SIZE).max(1);
-            let rows = (img.height() / FRAME_SIZE).max(1);
-            let mut animations = BTreeMap::new();
-            for kind in AnimationKind::ALL {
-                let row = kind.row_index();
-                if row < rows {
-                    animations.insert(
+            let is_single_frame = img.width() == img.height() && img.width() <= 256;
+            let (fw, fh, animations) = if is_single_frame {
+                let mut map = BTreeMap::new();
+                for kind in AnimationKind::ALL {
+                    map.insert(
                         kind.key().to_string(),
                         AnimationClip {
-                            row,
-                            frames: cols.min(kind.default_frame_count()).max(1),
+                            row: 0,
+                            frames: 1,
                             fps: kind.default_fps(),
                         },
                     );
                 }
-            }
-            animations
-                .entry("idle".to_string())
-                .or_insert(AnimationClip {
+                (img.width(), img.height(), map)
+            } else {
+                let cols = (img.width() / FRAME_SIZE).max(1);
+                let rows = (img.height() / FRAME_SIZE).max(1);
+                let mut map = BTreeMap::new();
+                for kind in AnimationKind::ALL {
+                    let row = kind.row_index();
+                    if row < rows {
+                        map.insert(
+                            kind.key().to_string(),
+                            AnimationClip {
+                                row,
+                                frames: cols.min(kind.default_frame_count()).max(1),
+                                fps: kind.default_fps(),
+                            },
+                        );
+                    }
+                }
+                map.entry("idle".to_string()).or_insert(AnimationClip {
                     row: 0,
                     frames: 1,
                     fps: 2.0,
                 });
+                (FRAME_SIZE, FRAME_SIZE, map)
+            };
             let manifest = SkinManifest {
                 schema_version: SCHEMA_VERSION,
                 id: id.clone(),
@@ -974,8 +1027,8 @@ impl AssetManager {
                 species: "bunny".to_string(),
                 author: "Imported".to_string(),
                 sprite_sheet: "sprite_sheet.png".to_string(),
-                frame_width: FRAME_SIZE,
-                frame_height: FRAME_SIZE,
+                frame_width: fw,
+                frame_height: fh,
                 animations,
             };
             self.save_custom_skin(&manifest, &img)?;

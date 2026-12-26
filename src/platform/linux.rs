@@ -54,11 +54,7 @@ pub fn list_monitors() -> Vec<MonitorRect> {
                 (x, y, width, height)
             };
 
-            let scale_factor = std::env::var("GDK_SCALE")
-                .ok()
-                .and_then(|v| v.parse::<f32>().ok())
-                .unwrap_or(1.0)
-                .clamp(1.0, 3.0);
+            let scale_factor = read_dpi_scale(&conn, root);
 
             monitors.push(MonitorRect {
                 name,
@@ -76,6 +72,7 @@ pub fn list_monitors() -> Vec<MonitorRect> {
         }
     }
 
+    let scale_factor = read_dpi_scale(&conn, root);
     if monitors.is_empty() {
         let w = screen.width_in_pixels as f32;
         let h = screen.height_in_pixels as f32;
@@ -90,7 +87,7 @@ pub fn list_monitors() -> Vec<MonitorRect> {
             work_y: wy,
             work_width: ww,
             work_height: wh,
-            scale_factor: 1.0,
+            scale_factor,
             is_primary: true,
         });
     }
@@ -123,6 +120,36 @@ fn read_net_workarea(conn: &RustConnection, root: Window) -> Option<(f32, f32, f
     }
 }
 
+fn read_dpi_scale(conn: &RustConnection, root: Window) -> f32 {
+    if let Ok(reply_cookie) = conn.get_property(
+        false,
+        root,
+        AtomEnum::RESOURCE_MANAGER,
+        AtomEnum::STRING,
+        0,
+        8192,
+    ) && let Ok(reply) = reply_cookie.reply()
+        && let Ok(text) = std::str::from_utf8(&reply.value)
+    {
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("Xft.dpi:")
+                && let Ok(dpi) = rest.trim().parse::<f32>()
+                && dpi.is_finite()
+                && dpi > 48.0
+            {
+                return (dpi / 96.0).clamp(1.0, 3.0);
+            }
+        }
+    }
+    std::env::var("GDK_SCALE")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v| v.is_finite())
+        .unwrap_or(1.0)
+        .clamp(1.0, 3.0)
+}
+
+#[allow(dead_code)]
 pub fn global_cursor_pos() -> Option<(f32, f32)> {
     let (conn, screen_num) = x11rb::connect(None).ok()?;
     let root = conn.setup().roots[screen_num].root;
@@ -138,6 +165,7 @@ pub struct X11OverlayHelper {
     hints_applied: bool,
     last_always_on_top: Option<bool>,
     logged_shape: bool,
+    scratch_x_rects: Vec<Rectangle>,
 }
 
 impl X11OverlayHelper {
@@ -164,6 +192,7 @@ impl X11OverlayHelper {
             hints_applied: false,
             last_always_on_top: None,
             logged_shape: false,
+            scratch_x_rects: Vec::with_capacity(8),
         }
     }
 
@@ -172,6 +201,9 @@ impl X11OverlayHelper {
     }
 
     pub fn apply_ewmh_hints(&mut self, handle: RawWindowHandle, always_on_top: bool) {
+        if self.hints_applied && self.last_always_on_top == Some(always_on_top) {
+            return;
+        }
         let Some(win) = extract_x11_window(handle) else {
             return;
         };
@@ -243,15 +275,14 @@ impl X11OverlayHelper {
             return res.is_ok();
         }
 
-        let x_rects: Vec<Rectangle> = rects
-            .iter()
-            .map(|&(x, y, w, h)| Rectangle {
+        self.scratch_x_rects.clear();
+        self.scratch_x_rects
+            .extend(rects.iter().map(|&(x, y, w, h)| Rectangle {
                 x: x.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
                 y: y.clamp(i16::MIN as i32, i16::MAX as i32) as i16,
                 width: w.clamp(1, u16::MAX as i32) as u16,
                 height: h.clamp(1, u16::MAX as i32) as u16,
-            })
-            .collect();
+            }));
 
         let ok = shape::rectangles(
             conn,
@@ -261,7 +292,7 @@ impl X11OverlayHelper {
             win,
             0,
             0,
-            &x_rects,
+            &self.scratch_x_rects,
         )
         .is_ok();
         let _ = conn.flush();
@@ -270,8 +301,8 @@ impl X11OverlayHelper {
             if !self.logged_shape {
                 log::info!(
                     "Applied X11 SHAPE input region | window=0x{win:x} | rects={} | first={:?}",
-                    x_rects.len(),
-                    x_rects.first()
+                    self.scratch_x_rects.len(),
+                    self.scratch_x_rects.first()
                 );
                 self.logged_shape = true;
             }
