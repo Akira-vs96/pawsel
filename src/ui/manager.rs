@@ -267,42 +267,44 @@ pub fn render_manager(
                 ui.add_space(10.0);
             }
 
-            ScrollArea::vertical().show(ui, |ui| match state.tab {
-                ManagerTab::ChoosePet => render_choose_pet(
-                    ui,
-                    state,
-                    config,
-                    world,
-                    assets,
-                    skin_textures,
-                    accessory_textures,
-                    pets_visible,
-                    &mut actions,
-                ),
-                ManagerTab::Skins => render_skins(
-                    ui,
-                    state,
-                    world,
-                    assets,
-                    skin_textures,
-                    accessory_textures,
-                    &mut actions,
-                ),
-                ManagerTab::PixelEditor => render_pixel_editor(ui, state, assets, &mut actions),
-                ManagerTab::Physics => render_physics(ui, config, world, &mut actions),
-                ManagerTab::Settings => render_settings(
-                    ui,
-                    state,
-                    config,
-                    assets,
-                    monitors,
-                    backend,
-                    tray_available,
-                    world.pets.len(),
-                    overlay_fps,
-                    &mut actions,
-                ),
-            });
+            ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| match state.tab {
+                    ManagerTab::ChoosePet => render_choose_pet(
+                        ui,
+                        state,
+                        config,
+                        world,
+                        assets,
+                        skin_textures,
+                        accessory_textures,
+                        pets_visible,
+                        &mut actions,
+                    ),
+                    ManagerTab::Skins => render_skins(
+                        ui,
+                        state,
+                        world,
+                        assets,
+                        skin_textures,
+                        accessory_textures,
+                        &mut actions,
+                    ),
+                    ManagerTab::PixelEditor => render_pixel_editor(ui, state, assets, &mut actions),
+                    ManagerTab::Physics => render_physics(ui, config, world, &mut actions),
+                    ManagerTab::Settings => render_settings(
+                        ui,
+                        state,
+                        config,
+                        assets,
+                        monitors,
+                        backend,
+                        tray_available,
+                        world.pets.len(),
+                        overlay_fps,
+                        &mut actions,
+                    ),
+                });
         });
 
     actions
@@ -327,96 +329,97 @@ fn render_choose_pet(
     );
     ui.add_space(14.0);
 
-    egui::Grid::new("species_grid")
-        .num_columns(4)
-        .spacing(Vec2::new(12.0, 12.0))
-        .show(ui, |ui| {
-            let mut col = 0;
-            for species in SpeciesId::BUILTIN {
-                let selected = state.selected_species == species;
-                let skin = assets.get_skin(species.default_skin_id());
-                let frame_fill = if selected {
-                    theme::ACCENT_GREEN_DIM
-                } else {
-                    theme::BG_CARD
-                };
-                let frame_stroke = if selected {
-                    Stroke::new(2.0, theme::ACCENT_GREEN)
-                } else {
-                    Stroke::new(1.0, theme::BORDER)
-                };
+    let builtin_species = SpeciesId::BUILTIN;
+    let species_spec = CardGridSpec {
+        min_card_w: 170.0,
+        card_h: 158.0,
+        spacing: 10.0,
+        min_cols: 2,
+        max_cols: 6,
+    };
+    show_uniform_card_grid(ui, builtin_species.len() + 1, species_spec, |ui, idx| {
+        if let Some(species) = builtin_species.get(idx) {
+            let selected = state.selected_species == *species;
+            let skin = assets.get_skin(species.default_skin_id());
+            let frame_fill = if selected {
+                theme::ACCENT_GREEN_DIM
+            } else {
+                theme::BG_CARD
+            };
+            let frame_stroke = if selected {
+                Stroke::new(2.0, theme::ACCENT_GREEN)
+            } else {
+                Stroke::new(1.0, theme::BORDER)
+            };
 
-                let resp = egui::Frame::NONE
-                    .fill(frame_fill)
-                    .stroke(frame_stroke)
-                    .corner_radius(CornerRadius::same(12))
-                    .inner_margin(egui::Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_min_size(Vec2::new(148.0, 134.0));
-                        ui.vertical_centered(|ui| {
-                            draw_skin_preview(
-                                ui,
-                                assets,
-                                skin_textures,
-                                &species,
-                                &skin.manifest.id,
-                                AccessoryId::None,
-                                accessory_textures,
-                                AnimationKind::Idle,
-                                if selected { state.preview_time } else { 0.0 },
-                                72.0,
-                                false,
-                            );
-                            ui.add_space(6.0);
-                            ui.label(RichText::new(species.display_name()).strong().size(13.0));
-                            ui.label(
-                                RichText::new(format!("Food: {}", species.food_label()))
-                                    .size(11.0)
-                                    .color(theme::TEXT_MUTED),
-                            );
-                        });
-                    });
+            let resp = show_card_frame(
+                ui,
+                frame_fill,
+                frame_stroke,
+                12,
+                egui::Margin::same(12),
+                |ui| {
+                    draw_skin_preview(
+                        ui,
+                        assets,
+                        skin_textures,
+                        species,
+                        &skin.manifest.id,
+                        AccessoryId::None,
+                        accessory_textures,
+                        AnimationKind::Idle,
+                        if selected { state.preview_time } else { 0.0 },
+                        72.0,
+                        false,
+                    );
+                    ui.add_space(6.0);
+                    card_label(
+                        ui,
+                        RichText::new(species.display_name()).strong().size(13.0),
+                    );
+                    card_label(
+                        ui,
+                        RichText::new(format!("Food: {}", species.food_label()))
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                },
+            );
 
-                let clicked = ui
-                    .interact(
-                        resp.response.rect,
-                        ui.scope_id().with(species.slug()),
-                        Sense::click(),
-                    )
-                    .clicked();
-                if clicked {
-                    state.selected_species = species.clone();
-                    state.selected_skin_id = species.default_skin_id().to_string();
-                }
-
-                col += 1;
-                if col % 4 == 0 {
-                    ui.end_row();
-                }
+            let clicked = ui
+                .interact(
+                    resp.rect,
+                    ui.scope_id().with(species.slug()),
+                    Sense::click(),
+                )
+                .clicked();
+            if clicked {
+                state.selected_species = species.clone();
+                state.selected_skin_id = species.default_skin_id().to_string();
             }
-
+        } else {
             // + Add Custom Pet card
-            let resp = egui::Frame::NONE
-                .fill(theme::BG_PANEL)
-                .stroke(Stroke::new(1.5, theme::ACCENT_CYAN))
-                .corner_radius(CornerRadius::same(12))
-                .inner_margin(egui::Margin::same(12))
-                .show(ui, |ui| {
-                    ui.set_min_size(Vec2::new(148.0, 134.0));
-                    ui.vertical_centered(|ui| {
-                        ui.add_space(28.0);
-                        ui.label(RichText::new("+").size(32.0).color(theme::ACCENT_CYAN));
-                        ui.label(RichText::new("Add Custom Pet").strong());
-                        ui.label(
-                            RichText::new("Draw or import PNG/JSON")
-                                .size(11.0)
-                                .color(theme::TEXT_MUTED),
-                        );
-                    });
-                });
+            let resp = show_card_frame(
+                ui,
+                theme::BG_PANEL,
+                Stroke::new(1.5, theme::ACCENT_CYAN),
+                12,
+                egui::Margin::same(12),
+                |ui| {
+                    ui.add_space(24.0);
+                    ui.label(RichText::new("+").size(32.0).color(theme::ACCENT_CYAN));
+                    card_label(ui, RichText::new("Add Custom Pet").strong());
+                    card_label(
+                        ui,
+                        RichText::new("Draw or import PNG/JSON")
+                            .size(11.0)
+                            .color(theme::TEXT_MUTED),
+                    );
+                },
+            );
             if ui
                 .interact(
-                    resp.response.rect,
+                    resp.rect,
                     ui.scope_id().with("add_custom_pet"),
                     Sense::click(),
                 )
@@ -424,7 +427,8 @@ fn render_choose_pet(
             {
                 state.tab = ManagerTab::PixelEditor;
             }
-        });
+        }
+    });
 
     ui.add_space(18.0);
 
@@ -435,6 +439,7 @@ fn render_choose_pet(
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     if ui
@@ -515,6 +520,7 @@ fn render_choose_pet(
             .corner_radius(CornerRadius::same(10))
             .inner_margin(egui::Margin::symmetric(12, 8))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
                     draw_skin_preview(
                         ui,
@@ -750,6 +756,7 @@ fn render_skins(
                 .corner_radius(CornerRadius::same(10))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         ui.label(RichText::new("Accessories").strong());
                         ui.label(
@@ -759,92 +766,82 @@ fn render_skins(
                         );
                     });
                     ui.add_space(6.0);
-                    let inner_avail = (ui.available_width() - 22.0).max(240.0);
-                    let acc_cols: usize = if inner_avail >= 360.0 { 4 } else { 3 };
-                    let acc_tile_w = ((inner_avail - (acc_cols as f32 - 1.0) * 6.0)
-                        / acc_cols as f32)
-                        .clamp(76.0, 124.0);
-                    egui::Grid::new("accessories_grid")
-                        .num_columns(acc_cols)
-                        .spacing(Vec2::new(6.0, 6.0))
-                        .show(ui, |ui| {
-                            for (idx, acc) in AccessoryId::ALL.iter().enumerate() {
-                                let selected = state.selected_accessory == *acc;
-                                let resp = egui::Frame::NONE
-                                    .fill(if selected {
-                                        theme::ACCENT_GREEN_DIM
-                                    } else {
-                                        theme::BG_CARD
-                                    })
-                                    .stroke(Stroke::new(
-                                        if selected { 2.0 } else { 1.0 },
+                    let accessories = AccessoryId::ALL;
+                    let acc_spec = CardGridSpec {
+                        min_card_w: 102.0,
+                        card_h: 68.0,
+                        spacing: 10.0,
+                        min_cols: 2,
+                        max_cols: 6,
+                    };
+                    show_uniform_card_grid(ui, accessories.len(), acc_spec, |ui, idx| {
+                        let acc = accessories[idx];
+                        let selected = state.selected_accessory == acc;
+                        let resp = show_card_frame(
+                            ui,
+                            if selected {
+                                theme::ACCENT_GREEN_DIM
+                            } else {
+                                theme::BG_CARD
+                            },
+                            Stroke::new(
+                                if selected { 2.0 } else { 1.0 },
+                                if selected {
+                                    theme::ACCENT_GREEN
+                                } else {
+                                    theme::BORDER
+                                },
+                            ),
+                            8,
+                            egui::Margin::symmetric(6, 5),
+                            |ui| {
+                                let (r, _) =
+                                    ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
+                                if acc == AccessoryId::None {
+                                    ui.painter().text(
+                                        r.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        "—",
+                                        egui::FontId::proportional(18.0),
+                                        theme::TEXT_MUTED,
+                                    );
+                                } else if let Some(tex) = accessory_textures.get(&acc) {
+                                    ui.painter().image(
+                                        tex.id(),
+                                        r,
+                                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                        Color32::WHITE,
+                                    );
+                                }
+                                card_label(
+                                    ui,
+                                    RichText::new(acc.display_name()).size(11.0).color(
                                         if selected {
-                                            theme::ACCENT_GREEN
+                                            theme::TEXT_PRIMARY
                                         } else {
-                                            theme::BORDER
+                                            theme::TEXT_MUTED
                                         },
-                                    ))
-                                    .corner_radius(CornerRadius::same(8))
-                                    .inner_margin(egui::Margin::symmetric(6, 5))
-                                    .show(ui, |ui| {
-                                        ui.set_min_size(Vec2::new(acc_tile_w - 12.0, 56.0));
-                                        ui.set_max_width(acc_tile_w - 12.0);
-                                        ui.vertical_centered(|ui| {
-                                            let (r, _) = ui.allocate_exact_size(
-                                                Vec2::splat(30.0),
-                                                Sense::hover(),
-                                            );
-                                            if *acc == AccessoryId::None {
-                                                ui.painter().text(
-                                                    r.center(),
-                                                    egui::Align2::CENTER_CENTER,
-                                                    "—",
-                                                    egui::FontId::proportional(18.0),
-                                                    theme::TEXT_MUTED,
-                                                );
-                                            } else if let Some(tex) = accessory_textures.get(acc) {
-                                                ui.painter().image(
-                                                    tex.id(),
-                                                    r,
-                                                    Rect::from_min_max(
-                                                        Pos2::ZERO,
-                                                        Pos2::new(1.0, 1.0),
-                                                    ),
-                                                    Color32::WHITE,
-                                                );
-                                            }
-                                            ui.label(
-                                                RichText::new(acc.display_name()).size(11.0).color(
-                                                    if selected {
-                                                        theme::TEXT_PRIMARY
-                                                    } else {
-                                                        theme::TEXT_MUTED
-                                                    },
-                                                ),
-                                            );
-                                        });
-                                    });
-                                if ui
-                                    .interact(
-                                        resp.response.rect,
-                                        ui.scope_id().with(format!("acc_{acc:?}")),
-                                        Sense::click(),
-                                    )
-                                    .clicked()
-                                {
-                                    state.selected_accessory = *acc;
-                                    if let Some(pid) = state.selected_pet_id {
-                                        actions.push(ManagerAction::SetAccessory {
-                                            pet_id: pid,
-                                            accessory: *acc,
-                                        });
-                                    }
-                                }
-                                if (idx + 1) % acc_cols == 0 {
-                                    ui.end_row();
-                                }
+                                    ),
+                                );
+                            },
+                        );
+                        if ui
+                            .interact(
+                                resp.rect,
+                                ui.scope_id().with(format!("acc_{acc:?}")),
+                                Sense::click(),
+                            )
+                            .clicked()
+                        {
+                            state.selected_accessory = acc;
+                            if let Some(pid) = state.selected_pet_id {
+                                actions.push(ManagerAction::SetAccessory {
+                                    pet_id: pid,
+                                    accessory: acc,
+                                });
                             }
-                        });
+                        }
+                    });
                 });
 
             ui.add_space(12.0);
@@ -856,75 +853,69 @@ fn render_skins(
                 skins = assets.all_skins().collect();
             }
 
-            let skins_avail = ui.available_width().max(260.0);
-            let skin_cols: usize = 3;
-            let skin_tile_w = ((skins_avail - (skin_cols as f32 - 1.0) * 10.0) / skin_cols as f32)
-                .clamp(108.0, 168.0);
-            egui::Grid::new("skins_grid")
-                .num_columns(skin_cols)
-                .spacing(Vec2::new(10.0, 10.0))
-                .show(ui, |ui| {
-                    for (idx, skin) in skins.iter().enumerate() {
-                        let selected = state.selected_skin_id == skin.manifest.id;
-                        let resp = egui::Frame::NONE
-                            .fill(if selected {
-                                theme::ACCENT_GREEN_DIM
-                            } else {
-                                theme::BG_CARD
-                            })
-                            .stroke(Stroke::new(
-                                if selected { 2.0 } else { 1.0 },
-                                if selected {
-                                    theme::ACCENT_GREEN
-                                } else {
-                                    theme::BORDER
-                                },
-                            ))
-                            .corner_radius(CornerRadius::same(10))
-                            .inner_margin(egui::Margin::same(8))
-                            .show(ui, |ui| {
-                                ui.set_min_size(Vec2::new(skin_tile_w - 16.0, 96.0));
-                                ui.set_max_width(skin_tile_w - 16.0);
-                                ui.vertical_centered(|ui| {
-                                    draw_skin_preview(
-                                        ui,
-                                        assets,
-                                        skin_textures,
-                                        &state.selected_species,
-                                        &skin.manifest.id,
-                                        AccessoryId::None,
-                                        accessory_textures,
-                                        AnimationKind::Idle,
-                                        0.0,
-                                        52.0,
-                                        false,
-                                    );
-                                    ui.label(RichText::new(&skin.manifest.name).size(11.5));
-                                    let (badge, badge_col) = if skin.is_custom {
-                                        ("Custom", theme::ACCENT_CYAN)
-                                    } else if skin.is_retro {
-                                        ("Retro V1", theme::ACCENT_AMBER)
-                                    } else {
-                                        ("Classic Pixel", theme::ACCENT_GREEN)
-                                    };
-                                    ui.label(RichText::new(badge).size(9.5).color(badge_col));
-                                });
-                            });
-                        if ui
-                            .interact(
-                                resp.response.rect,
-                                ui.scope_id().with(&skin.manifest.id),
-                                Sense::click(),
-                            )
-                            .clicked()
-                        {
-                            state.selected_skin_id = skin.manifest.id.clone();
-                        }
-                        if (idx + 1) % 3 == 0 {
-                            ui.end_row();
-                        }
-                    }
-                });
+            let skin_spec = CardGridSpec {
+                min_card_w: 136.0,
+                card_h: 116.0,
+                spacing: 10.0,
+                min_cols: 2,
+                max_cols: 6,
+            };
+            show_uniform_card_grid(ui, skins.len(), skin_spec, |ui, idx| {
+                let skin = skins[idx];
+                let selected = state.selected_skin_id == skin.manifest.id;
+                let resp = show_card_frame(
+                    ui,
+                    if selected {
+                        theme::ACCENT_GREEN_DIM
+                    } else {
+                        theme::BG_CARD
+                    },
+                    Stroke::new(
+                        if selected { 2.0 } else { 1.0 },
+                        if selected {
+                            theme::ACCENT_GREEN
+                        } else {
+                            theme::BORDER
+                        },
+                    ),
+                    10,
+                    egui::Margin::same(8),
+                    |ui| {
+                        draw_skin_preview(
+                            ui,
+                            assets,
+                            skin_textures,
+                            &state.selected_species,
+                            &skin.manifest.id,
+                            AccessoryId::None,
+                            accessory_textures,
+                            AnimationKind::Idle,
+                            0.0,
+                            52.0,
+                            false,
+                        );
+                        card_label(ui, RichText::new(&skin.manifest.name).size(11.5));
+                        let (badge, badge_col) = if skin.is_custom {
+                            ("Custom", theme::ACCENT_CYAN)
+                        } else if skin.is_retro {
+                            ("Retro V1", theme::ACCENT_AMBER)
+                        } else {
+                            ("Classic Pixel", theme::ACCENT_GREEN)
+                        };
+                        card_label(ui, RichText::new(badge).size(9.5).color(badge_col));
+                    },
+                );
+                if ui
+                    .interact(
+                        resp.rect,
+                        ui.scope_id().with(&skin.manifest.id),
+                        Sense::click(),
+                    )
+                    .clicked()
+                {
+                    state.selected_skin_id = skin.manifest.id.clone();
+                }
+            });
         });
     });
 }
@@ -1080,31 +1071,32 @@ fn render_pixel_editor(
 
             ui.add_space(10.0);
             ui.label(RichText::new("Color Palette").strong());
-            egui::Grid::new("editor_palette")
-                .num_columns(8)
-                .spacing(Vec2::splat(4.0))
-                .show(ui, |ui| {
-                    for (idx, col) in DEFAULT_PALETTE.iter().enumerate() {
-                        let c32 = Color32::from_rgb(col[0], col[1], col[2]);
-                        let selected = state.editor.color == *col;
-                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-                        ui.painter().rect_filled(r, CornerRadius::same(4), c32);
-                        if selected {
-                            ui.painter().rect_stroke(
-                                r,
-                                CornerRadius::same(4),
-                                Stroke::new(2.0, Color32::WHITE),
-                                egui::StrokeKind::Outside,
-                            );
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::splat(4.0);
+                for row in DEFAULT_PALETTE.chunks(8) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 4.0;
+                        for col in row {
+                            let c32 = Color32::from_rgb(col[0], col[1], col[2]);
+                            let selected = state.editor.color == *col;
+                            let (r, resp) =
+                                ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
+                            ui.painter().rect_filled(r, CornerRadius::same(4), c32);
+                            if selected {
+                                ui.painter().rect_stroke(
+                                    r,
+                                    CornerRadius::same(4),
+                                    Stroke::new(2.0, Color32::WHITE),
+                                    egui::StrokeKind::Outside,
+                                );
+                            }
+                            if resp.clicked() {
+                                state.editor.color = *col;
+                            }
                         }
-                        if resp.clicked() {
-                            state.editor.color = *col;
-                        }
-                        if (idx + 1) % 8 == 0 {
-                            ui.end_row();
-                        }
-                    }
-                });
+                    });
+                }
+            });
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label("Custom:");
@@ -1211,6 +1203,7 @@ fn render_physics(
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::same(18))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             changed |= ui
                 .add(
                     egui::Slider::new(&mut config.physics.walk_speed, 10.0..=300.0)
@@ -1334,6 +1327,7 @@ fn render_settings(
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             let mut auto = config.system.autostart;
             if ui
                 .checkbox(&mut auto, "Start Pawsel automatically on login")
@@ -1409,6 +1403,7 @@ fn render_settings(
         .corner_radius(CornerRadius::same(12))
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.label(RichText::new("Display & Platform Diagnostics").strong());
             ui.add_space(4.0);
             ui.label(format!("Session Backend: {}", backend.display_name()));
@@ -1456,6 +1451,7 @@ fn render_settings(
             .corner_radius(CornerRadius::same(12))
             .inner_margin(egui::Margin::same(14))
             .show(ui, |ui| {
+                ui.set_width(ui.available_width());
                 ui.label(
                     RichText::new("Custom Skin Validation Errors (fell back safely to default):")
                         .strong()
@@ -1474,6 +1470,109 @@ fn render_settings(
             ui.label(RichText::new(line).size(11.5).color(theme::TEXT_MUTED));
         }
     }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CardGridSpec {
+    min_card_w: f32,
+    card_h: f32,
+    spacing: f32,
+    min_cols: usize,
+    max_cols: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct CardGridLayout {
+    cols: usize,
+    card_w: f32,
+    card_h: f32,
+    spacing: f32,
+}
+
+fn compute_card_grid(avail_w: f32, spec: CardGridSpec) -> CardGridLayout {
+    let min_cols = spec.min_cols.max(1);
+    let max_cols = spec.max_cols.max(min_cols);
+    let cols = ((avail_w + spec.spacing) / (spec.min_card_w + spec.spacing))
+        .floor()
+        .clamp(min_cols as f32, max_cols as f32) as usize;
+    let card_w = ((avail_w - spec.spacing * (cols as f32 - 1.0)) / cols as f32)
+        .floor()
+        .max(spec.min_card_w);
+    CardGridLayout {
+        cols,
+        card_w,
+        card_h: spec.card_h,
+        spacing: spec.spacing,
+    }
+}
+
+fn show_uniform_card_grid(
+    ui: &mut egui::Ui,
+    count: usize,
+    spec: CardGridSpec,
+    mut render_card: impl FnMut(&mut egui::Ui, usize),
+) {
+    if count == 0 {
+        return;
+    }
+    let layout = compute_card_grid(ui.available_width(), spec);
+    let default_item_spacing = ui.spacing().item_spacing;
+    let card_size = Vec2::new(layout.card_w, layout.card_h);
+
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing.y = layout.spacing;
+        for row in 0..count.div_ceil(layout.cols) {
+            let start = row * layout.cols;
+            let end = (start + layout.cols).min(count);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = layout.spacing;
+                for idx in start..end {
+                    ui.allocate_ui_with_layout(
+                        card_size,
+                        egui::Layout::top_down(egui::Align::Center),
+                        |ui| {
+                            ui.spacing_mut().item_spacing = default_item_spacing;
+                            ui.set_min_size(card_size);
+                            ui.set_max_width(layout.card_w);
+                            ui.set_max_height(layout.card_h);
+                            render_card(ui, idx);
+                        },
+                    );
+                }
+            });
+        }
+    });
+}
+
+fn show_card_frame(
+    ui: &mut egui::Ui,
+    fill: Color32,
+    stroke: Stroke,
+    corner_radius: u8,
+    inner_margin: egui::Margin,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    egui::Frame::NONE
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(corner_radius))
+        .inner_margin(inner_margin)
+        .show(ui, |ui| {
+            let inner = ui.available_size();
+            ui.set_min_size(inner);
+            ui.set_max_width(inner.x);
+            ui.vertical_centered(add_contents);
+        })
+        .response
+}
+
+fn card_label(ui: &mut egui::Ui, text: RichText) {
+    ui.add(
+        egui::Label::new(text)
+            .truncate()
+            .halign(egui::Align::Center)
+            .selectable(false),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1507,4 +1606,67 @@ fn draw_skin_preview(
         None,
         draw_preview_fx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compute_card_grid_fits_and_clamps() {
+        let specs = [
+            CardGridSpec {
+                min_card_w: 170.0,
+                card_h: 158.0,
+                spacing: 10.0,
+                min_cols: 2,
+                max_cols: 6,
+            },
+            CardGridSpec {
+                min_card_w: 102.0,
+                card_h: 68.0,
+                spacing: 10.0,
+                min_cols: 2,
+                max_cols: 6,
+            },
+            CardGridSpec {
+                min_card_w: 136.0,
+                card_h: 116.0,
+                spacing: 10.0,
+                min_cols: 2,
+                max_cols: 6,
+            },
+        ];
+        let widths = [520.0_f32, 600.0, 818.0, 1040.0, 1328.0, 1600.0, 2400.0];
+
+        for spec in specs {
+            let min_required = spec.min_cols as f32 * spec.min_card_w
+                + (spec.min_cols as f32 - 1.0) * spec.spacing;
+            for avail_w in widths {
+                let layout = compute_card_grid(avail_w, spec);
+                assert!(
+                    (spec.min_cols..=spec.max_cols).contains(&layout.cols),
+                    "cols {} out of range for avail_w={avail_w}",
+                    layout.cols
+                );
+                assert!(
+                    layout.card_w >= spec.min_card_w,
+                    "card_w {} < min_card_w {} for avail_w={avail_w}",
+                    layout.card_w,
+                    spec.min_card_w
+                );
+                assert_eq!(layout.card_h, spec.card_h);
+                if avail_w >= min_required {
+                    let total_w = layout.cols as f32 * layout.card_w
+                        + (layout.cols as f32 - 1.0) * spec.spacing;
+                    assert!(
+                        total_w <= avail_w,
+                        "total_w {total_w} > avail_w {avail_w} for cols={} card_w={}",
+                        layout.cols,
+                        layout.card_w
+                    );
+                }
+            }
+        }
+    }
 }
