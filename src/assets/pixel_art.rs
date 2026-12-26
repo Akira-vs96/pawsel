@@ -611,36 +611,42 @@ pub fn export_builtin_assets(base_dir: &Path) -> Result<(), String> {
 }
 
 pub fn generate_app_icon(size: u32) -> RgbaImage {
-    let bunny = bunny_specs().into_iter().next().unwrap();
-    let frame = render_frame(&bunny, AnimationKind::Idle, 0);
-    let mut canvas = RgbaImage::new(32, 32);
+    let mut canvas = RgbaImage::new(64, 64);
 
     // Cute rounded badge background
-    for y in 0..32u32 {
-        for x in 0..32u32 {
-            let dx = (x as f32 - 15.5).abs();
-            let dy = (y as f32 - 15.5).abs();
-            let corner = (dx - 10.5).max(0.0).powi(2) + (dy - 10.5).max(0.0).powi(2);
-            if dx <= 14.5 && dy <= 14.5 && corner <= 16.0 {
-                let bg = if y < 16 {
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let dx = (x as f32 - 31.5).abs();
+            let dy = (y as f32 - 31.5).abs();
+            let corner = (dx - 21.0).max(0.0).powi(2) + (dy - 21.0).max(0.0).powi(2);
+            if dx <= 29.0 && dy <= 29.0 && corner <= 64.0 {
+                let bg = if y < 32 {
                     Rgba([34, 48, 72, 255])
                 } else {
                     Rgba([24, 34, 52, 255])
                 };
                 canvas.put_pixel(x, y, bg);
-                if dx >= 13.5 || dy >= 13.5 || corner >= 10.5 {
+                if dx >= 27.0 || dy >= 27.0 || corner >= 42.0 {
                     canvas.put_pixel(x, y, Rgba([56, 189, 248, 255]));
                 }
             }
         }
     }
 
-    // Center the bunny
-    for y in 0..32u32 {
-        for x in 0..32u32 {
-            let p = *frame.get_pixel(x, y);
-            if p[3] > 0 {
-                canvas.put_pixel(x, y.saturating_sub(1), p);
+    // Center the new Classic Pixel bunny inside the badge
+    if let Ok(dyn_img) = image::load_from_memory(include_bytes!("../../assets/sprites/bunny.png")) {
+        let bunny = image::imageops::resize(
+            &dyn_img.to_rgba8(),
+            50,
+            50,
+            image::imageops::FilterType::Nearest,
+        );
+        for y in 0..50u32 {
+            for x in 0..50u32 {
+                let p = *bunny.get_pixel(x, y);
+                if p[3] > 0 {
+                    canvas.put_pixel(x + 7, y + 6, p);
+                }
             }
         }
     }
@@ -652,7 +658,7 @@ pub fn generate_accessory_overlay(acc: AccessoryId) -> RgbaImage {
     let mut img = RgbaImage::new(FRAME_SIZE, FRAME_SIZE);
     let dark = [32, 28, 38, 255];
     match acc {
-        AccessoryId::None => {}
+        AccessoryId::None | AccessoryId::WizardHat => {}
         AccessoryId::Bowtie => {
             let red = [232, 62, 92, 255];
             let hi = [255, 118, 138, 255];

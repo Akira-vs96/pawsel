@@ -7,13 +7,14 @@ use pawsel::assets::manifest::{
     SCHEMA_VERSION, SkinManifest, ValidationError, parse_manifest, validate_manifest_against_sheet,
 };
 use pawsel::assets::watcher::{AssetWatcher, HotReloadEvent};
-use pawsel::assets::{AccessoryId, AnimationKind, AssetManager, FRAME_SIZE, SpeciesId};
+use pawsel::assets::{AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor};
 use pawsel::config::{AppConfig, PhysicsConfig};
 use pawsel::sim::physics::clamp_pet_to_bounds;
 use pawsel::sim::{
     MAX_PARTICLES, MonitorRect, ParticleKind, PetState, PetWorld, VirtualBounds, fsm,
 };
 use pawsel::ui::pixel_editor::{EditorTool, PixelEditorState};
+use pawsel::ui::sprite_render::compute_anim_pose;
 
 fn unique_temp_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("pawsel_test_{}_{}", name, std::process::id()));
@@ -31,9 +32,33 @@ fn builtin_species_and_skins_load_cleanly() {
     for species in SpeciesId::BUILTIN {
         let skins = mgr.skins_for_species(&species);
         assert!(!skins.is_empty(), "Expected built-in skins for {species:?}");
+
+        // First skin must be the new Default / Classic Pixel 64x64 sprite
+        let default_skin = skins[0];
+        assert!(
+            !default_skin.is_retro,
+            "Default skin must be new Classic Pixel"
+        );
+        assert!(default_skin.procedural_anim);
+        assert_eq!(default_skin.manifest.frame_width, 64);
+        assert_eq!(default_skin.manifest.frame_height, 64);
+        assert_eq!(default_skin.manifest.name, "Default / Classic Pixel");
+        assert_eq!(
+            default_skin.sheet.get_pixel(0, 0)[3],
+            0,
+            "Top-left corner must be transparent"
+        );
+
+        // Old procedural 32x32 sprites must be preserved as Retro / Minimal (V1)
+        let has_retro = skins
+            .iter()
+            .any(|s| s.is_retro && s.manifest.name == "Retro / Minimal (V1)");
+        assert!(
+            has_retro,
+            "Missing Retro / Minimal (V1) skin for {species:?}"
+        );
+
         for skin in skins {
-            assert_eq!(skin.manifest.frame_width, FRAME_SIZE);
-            assert_eq!(skin.manifest.frame_height, FRAME_SIZE);
             validate_manifest_against_sheet(
                 &skin.manifest,
                 skin.sheet.width(),
@@ -43,7 +68,7 @@ fn builtin_species_and_skins_load_cleanly() {
         }
     }
 
-    // Verify all 6 mockup Bunny skins exist
+    // Verify Bunny HD skins exist alongside Retro V1 skins
     let bunny_skins: Vec<_> = mgr
         .skins_for_species(&SpeciesId::Bunny)
         .into_iter()
@@ -53,14 +78,41 @@ fn builtin_species_and_skins_load_cleanly() {
         "classic_white",
         "strawberry_pink",
         "tuxedo_black",
-        "wizard_hat",
         "cyber_bunny",
         "golden_caramel",
+        "retro_v1_classic_white",
+        "retro_v1_wizard_hat",
     ] {
         assert!(
             bunny_skins.contains(&expected.to_string()),
             "Missing Bunny skin {expected}"
         );
+    }
+
+    // Verify all 6 wearable accessories load cleanly as 48x48 RGBA images with valid anchors
+    for acc in AccessoryId::ALL {
+        if acc == AccessoryId::None {
+            continue;
+        }
+        let img = mgr
+            .accessory_image(acc)
+            .unwrap_or_else(|| panic!("Missing accessory image for {acc:?}"));
+        assert_eq!((img.width(), img.height()), (48, 48));
+        assert_eq!(img.get_pixel(0, 0)[3], 0);
+        for sp in SpeciesId::BUILTIN {
+            let anchor = accessory_anchor(&sp, acc);
+            assert!(anchor.rel_x > 0.0 && anchor.rel_x < 1.0);
+            assert!(anchor.rel_y > 0.0 && anchor.rel_y < 1.0);
+            assert!(anchor.rel_size > 0.1 && anchor.rel_size < 1.0);
+        }
+    }
+
+    // Verify procedural animation poses are finite across all 7 states
+    for kind in AnimationKind::ALL {
+        let pose = compute_anim_pose(kind, 1.23, 1.0, true);
+        assert!(pose.offset_x.is_finite() && pose.offset_y.is_finite());
+        assert!(pose.scale_x > 0.5 && pose.scale_x < 2.0);
+        assert!(pose.scale_y > 0.5 && pose.scale_y < 2.0);
     }
 
     let _ = fs::remove_dir_all(&dir);

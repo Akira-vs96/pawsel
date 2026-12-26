@@ -120,19 +120,21 @@ impl fmt::Display for SpeciesId {
 pub enum AccessoryId {
     #[default]
     None,
+    WizardHat,
+    StrawHat,
     Bowtie,
     Glasses,
-    StrawHat,
     Crown,
     Backpack,
 }
 
 impl AccessoryId {
-    pub const ALL: [AccessoryId; 6] = [
+    pub const ALL: [AccessoryId; 7] = [
         AccessoryId::None,
+        AccessoryId::WizardHat,
+        AccessoryId::StrawHat,
         AccessoryId::Bowtie,
         AccessoryId::Glasses,
-        AccessoryId::StrawHat,
         AccessoryId::Crown,
         AccessoryId::Backpack,
     ];
@@ -140,12 +142,219 @@ impl AccessoryId {
     pub fn display_name(&self) -> &'static str {
         match self {
             AccessoryId::None => "None",
-            AccessoryId::Bowtie => "Bowtie",
-            AccessoryId::Glasses => "Glasses",
+            AccessoryId::WizardHat => "Wizard Hat",
             AccessoryId::StrawHat => "Straw Hat",
-            AccessoryId::Crown => "Royal Crown",
+            AccessoryId::Bowtie => "Bowtie",
+            AccessoryId::Glasses => "Sunglasses",
+            AccessoryId::Crown => "Crown",
             AccessoryId::Backpack => "Backpack",
         }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AccessoryAnchor {
+    /// Horizontal center offset relative to sprite rect width [0..1] when facing LEFT.
+    pub rel_x: f32,
+    /// Vertical center offset relative to sprite rect height [0..1].
+    pub rel_y: f32,
+    /// Accessory square size relative to sprite size.
+    pub rel_size: f32,
+}
+
+pub fn accessory_anchor(species: &SpeciesId, accessory: AccessoryId) -> AccessoryAnchor {
+    match (species, accessory) {
+        (_, AccessoryId::None) => AccessoryAnchor {
+            rel_x: 0.5,
+            rel_y: 0.5,
+            rel_size: 0.0,
+        },
+        // Bunny (tall ears, head on left, body on right when facing left)
+        (SpeciesId::Bunny | SpeciesId::Custom(_), AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.36,
+            rel_y: 0.22,
+            rel_size: 0.58,
+        },
+        (SpeciesId::Bunny | SpeciesId::Custom(_), AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.36,
+            rel_y: 0.26,
+            rel_size: 0.54,
+        },
+        (SpeciesId::Bunny | SpeciesId::Custom(_), AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.36,
+            rel_y: 0.24,
+            rel_size: 0.40,
+        },
+        (SpeciesId::Bunny | SpeciesId::Custom(_), AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.30,
+            rel_y: 0.50,
+            rel_size: 0.38,
+        },
+        (SpeciesId::Bunny | SpeciesId::Custom(_), AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.32,
+            rel_y: 0.72,
+            rel_size: 0.34,
+        },
+        (SpeciesId::Bunny | SpeciesId::Custom(_), AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.68,
+            rel_y: 0.64,
+            rel_size: 0.44,
+        },
+        // Cat
+        (SpeciesId::Cat, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.14,
+            rel_size: 0.58,
+        },
+        (SpeciesId::Cat, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.17,
+            rel_size: 0.54,
+        },
+        (SpeciesId::Cat, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.16,
+            rel_size: 0.40,
+        },
+        (SpeciesId::Cat, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.38,
+            rel_y: 0.39,
+            rel_size: 0.40,
+        },
+        (SpeciesId::Cat, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.38,
+            rel_y: 0.62,
+            rel_size: 0.34,
+        },
+        (SpeciesId::Cat, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.68,
+            rel_y: 0.62,
+            rel_size: 0.42,
+        },
+        // Dog
+        (SpeciesId::Dog, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.12,
+            rel_size: 0.58,
+        },
+        (SpeciesId::Dog, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.15,
+            rel_size: 0.54,
+        },
+        (SpeciesId::Dog, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.14,
+            rel_size: 0.40,
+        },
+        (SpeciesId::Dog, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.36,
+            rel_y: 0.38,
+            rel_size: 0.40,
+        },
+        (SpeciesId::Dog, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.38,
+            rel_y: 0.64,
+            rel_size: 0.34,
+        },
+        (SpeciesId::Dog, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.68,
+            rel_y: 0.62,
+            rel_size: 0.42,
+        },
+        // Red Fox
+        (SpeciesId::RedFox, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.28,
+            rel_y: 0.13,
+            rel_size: 0.56,
+        },
+        (SpeciesId::RedFox, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.28,
+            rel_y: 0.16,
+            rel_size: 0.52,
+        },
+        (SpeciesId::RedFox, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.28,
+            rel_y: 0.14,
+            rel_size: 0.38,
+        },
+        (SpeciesId::RedFox, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.28,
+            rel_y: 0.38,
+            rel_size: 0.38,
+        },
+        (SpeciesId::RedFox, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.30,
+            rel_y: 0.60,
+            rel_size: 0.32,
+        },
+        (SpeciesId::RedFox, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.58,
+            rel_y: 0.58,
+            rel_size: 0.40,
+        },
+        // Frog
+        (SpeciesId::Frog, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.44,
+            rel_y: 0.16,
+            rel_size: 0.54,
+        },
+        (SpeciesId::Frog, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.44,
+            rel_y: 0.19,
+            rel_size: 0.50,
+        },
+        (SpeciesId::Frog, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.44,
+            rel_y: 0.17,
+            rel_size: 0.36,
+        },
+        (SpeciesId::Frog, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.38,
+            rel_y: 0.30,
+            rel_size: 0.42,
+        },
+        (SpeciesId::Frog, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.40,
+            rel_y: 0.62,
+            rel_size: 0.34,
+        },
+        (SpeciesId::Frog, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.72,
+            rel_y: 0.60,
+            rel_size: 0.40,
+        },
+        // Duck
+        (SpeciesId::Duck, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.10,
+            rel_size: 0.54,
+        },
+        (SpeciesId::Duck, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.13,
+            rel_size: 0.50,
+        },
+        (SpeciesId::Duck, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.42,
+            rel_y: 0.11,
+            rel_size: 0.36,
+        },
+        (SpeciesId::Duck, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.36,
+            rel_y: 0.28,
+            rel_size: 0.36,
+        },
+        (SpeciesId::Duck, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.38,
+            rel_y: 0.56,
+            rel_size: 0.30,
+        },
+        (SpeciesId::Duck, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.68,
+            rel_y: 0.60,
+            rel_size: 0.40,
+        },
     }
 }
 
@@ -239,6 +448,8 @@ pub struct LoadedSkin {
     pub sheet: RgbaImage,
     pub species: SpeciesId,
     pub is_custom: bool,
+    pub is_retro: bool,
+    pub procedural_anim: bool,
     pub source_dir: Option<PathBuf>,
     pub revision: u64,
 }
@@ -353,7 +564,125 @@ impl AssetManager {
     }
 
     fn load_builtins(&mut self) {
-        for (manifest, sheet, species) in pixel_art::generate_all_builtin_skins() {
+        // 1. New Default / Classic Pixel 64x64 sprites from assets/sprites/
+        let embedded_skins: &[(&str, &str, SpeciesId, &[u8])] = &[
+            (
+                "classic_white",
+                "Default / Classic Pixel",
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/bunny.png"),
+            ),
+            (
+                "strawberry_pink",
+                "Strawberry Pink",
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/bunny_strawberry_pink.png"),
+            ),
+            (
+                "tuxedo_black",
+                "Tuxedo Black",
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/bunny_tuxedo_black.png"),
+            ),
+            (
+                "cyber_bunny",
+                "Cyber Bunny",
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/bunny_cyber_bunny.png"),
+            ),
+            (
+                "golden_caramel",
+                "Golden Caramel",
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/bunny_golden_caramel.png"),
+            ),
+            (
+                "ginger_tabby",
+                "Default / Classic Pixel",
+                SpeciesId::Cat,
+                include_bytes!("../../assets/sprites/cat.png"),
+            ),
+            (
+                "golden_shiba",
+                "Default / Classic Pixel",
+                SpeciesId::Dog,
+                include_bytes!("../../assets/sprites/dog.png"),
+            ),
+            (
+                "autumn_fox",
+                "Default / Classic Pixel",
+                SpeciesId::RedFox,
+                include_bytes!("../../assets/sprites/red_fox.png"),
+            ),
+            (
+                "meadow_green",
+                "Default / Classic Pixel",
+                SpeciesId::Frog,
+                include_bytes!("../../assets/sprites/frog.png"),
+            ),
+            (
+                "sunny_yellow",
+                "Default / Classic Pixel",
+                SpeciesId::Duck,
+                include_bytes!("../../assets/sprites/duck.png"),
+            ),
+        ];
+
+        for (id, name, species, bytes) in embedded_skins {
+            if let Ok(dyn_img) = image::load_from_memory(bytes) {
+                let sheet = dyn_img.to_rgba8();
+                let mut animations = BTreeMap::new();
+                for kind in AnimationKind::ALL {
+                    animations.insert(
+                        kind.key().to_string(),
+                        AnimationClip {
+                            row: 0,
+                            frames: 1,
+                            fps: kind.default_fps(),
+                        },
+                    );
+                }
+                let manifest = SkinManifest {
+                    schema_version: SCHEMA_VERSION,
+                    id: (*id).to_string(),
+                    name: (*name).to_string(),
+                    species: species.slug(),
+                    author: "Pawsel Classic Pixel".to_string(),
+                    sprite_sheet: "sprite_sheet.png".to_string(),
+                    frame_width: sheet.width(),
+                    frame_height: sheet.height(),
+                    animations,
+                };
+                let rev = self.next_revision;
+                self.next_revision += 1;
+                self.skins.insert(
+                    (*id).to_string(),
+                    LoadedSkin {
+                        manifest,
+                        sheet,
+                        species: species.clone(),
+                        is_custom: false,
+                        is_retro: false,
+                        procedural_anim: true,
+                        source_dir: None,
+                        revision: rev,
+                    },
+                );
+            } else {
+                log::error!("Failed to decode embedded sprite '{id}'");
+            }
+        }
+
+        // 2. Preserve all original procedural 32x32 sprite sheets as switchable Retro / Minimal (V1) skins
+        for (mut manifest, sheet, species) in pixel_art::generate_all_builtin_skins() {
+            let orig_id = manifest.id.clone();
+            let is_primary_retro = orig_id == species.default_skin_id();
+            manifest.id = format!("retro_v1_{orig_id}");
+            manifest.name = if is_primary_retro {
+                "Retro / Minimal (V1)".to_string()
+            } else {
+                format!("Retro V1 — {}", manifest.name)
+            };
             let key = manifest.id.clone();
             let rev = self.next_revision;
             self.next_revision += 1;
@@ -364,6 +693,8 @@ impl AssetManager {
                     sheet,
                     species,
                     is_custom: false,
+                    is_retro: true,
+                    procedural_anim: false,
                     source_dir: None,
                     revision: rev,
                 },
@@ -372,12 +703,40 @@ impl AssetManager {
     }
 
     fn load_accessories(&mut self) {
-        for acc in AccessoryId::ALL {
-            if acc == AccessoryId::None {
-                continue;
+        let embedded_accessories: &[(AccessoryId, &[u8])] = &[
+            (
+                AccessoryId::WizardHat,
+                include_bytes!("../../assets/accessories/wizard_hat.png"),
+            ),
+            (
+                AccessoryId::StrawHat,
+                include_bytes!("../../assets/accessories/straw_hat.png"),
+            ),
+            (
+                AccessoryId::Bowtie,
+                include_bytes!("../../assets/accessories/bowtie.png"),
+            ),
+            (
+                AccessoryId::Glasses,
+                include_bytes!("../../assets/accessories/sunglasses.png"),
+            ),
+            (
+                AccessoryId::Crown,
+                include_bytes!("../../assets/accessories/crown.png"),
+            ),
+            (
+                AccessoryId::Backpack,
+                include_bytes!("../../assets/accessories/backpack.png"),
+            ),
+        ];
+
+        for (acc, bytes) in embedded_accessories {
+            if let Ok(dyn_img) = image::load_from_memory(bytes) {
+                self.accessories.insert(*acc, dyn_img.to_rgba8());
+            } else {
+                self.accessories
+                    .insert(*acc, pixel_art::generate_accessory_overlay(*acc));
             }
-            self.accessories
-                .insert(acc, pixel_art::generate_accessory_overlay(acc));
         }
     }
 
@@ -412,7 +771,21 @@ impl AssetManager {
             .values()
             .filter(|s| &s.species == species)
             .collect();
-        list.sort_by_key(|s| (s.is_custom, s.manifest.name.clone()));
+        list.sort_by_key(|s| {
+            let is_default = s.manifest.id == species.default_skin_id();
+            let rank = if is_default {
+                0
+            } else if !s.is_custom && !s.is_retro {
+                1
+            } else if s.is_custom {
+                2
+            } else if s.manifest.id == format!("retro_v1_{}", species.default_skin_id()) {
+                3
+            } else {
+                4
+            };
+            (rank, s.manifest.name.clone())
+        });
         list
     }
 
@@ -507,6 +880,8 @@ impl AssetManager {
             sheet,
             species,
             is_custom: true,
+            is_retro: false,
+            procedural_anim: false,
             source_dir: Some(parent.to_path_buf()),
             revision: rev,
         })

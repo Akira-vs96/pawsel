@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, StrokeKind, TextureHandle,
-    Vec2,
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, TextureHandle, Vec2,
 };
 
 use crate::assets::{AccessoryId, AssetManager};
-use crate::sim::{Facing, ParticleKind, PetId, PetWorld, RectF};
+use crate::sim::{ParticleKind, PetId, PetWorld, RectF};
+use crate::ui::sprite_render;
 use crate::ui::theme;
 
 #[derive(Debug, Clone)]
@@ -58,18 +58,10 @@ pub fn render_overlay(
             let screen = ui.max_rect();
             let painter = ui.painter();
 
-            // Draw pets with crisp nearest-neighbor scaling
+            // Draw pets with crisp nearest-neighbor scaling + procedural animations + accessory overlay
             for pet in &world.pets {
-                let skin = assets.get_skin(&pet.skin_id);
                 let size = pet.pixel_size(world.physics.scale);
-                let squashed_w = size * (2.0 - pet.squash).clamp(0.8, 1.25);
-                let squashed_h = size * pet.squash.clamp(0.75, 1.2);
-                let draw_x = pet.x + (size - squashed_w) * 0.5;
-                let draw_y = pet.y + (size - squashed_h);
-                let rect = Rect::from_min_size(
-                    Pos2::new(draw_x, draw_y),
-                    Vec2::new(squashed_w, squashed_h),
-                );
+                let base_rect = Rect::from_min_size(Pos2::new(pet.x, pet.y), Vec2::splat(size));
 
                 // Soft ground shadow
                 if pet.on_ground {
@@ -84,31 +76,21 @@ pub fn render_overlay(
                     );
                 }
 
-                let (mut uv0, mut uv1, _idx) = skin.frame_uv(pet.state.animation(), pet.anim_time);
-                // Sprite sheets face left by default; flip horizontally when facing right.
-                if pet.facing == Facing::Right {
-                    std::mem::swap(&mut uv0[0], &mut uv1[0]);
-                }
-                let uv_rect =
-                    Rect::from_min_max(Pos2::new(uv0[0], uv0[1]), Pos2::new(uv1[0], uv1[1]));
-
-                if let Some((_rev, tex)) = skin_textures.get(&skin.manifest.id) {
-                    painter.image(tex.id(), rect, uv_rect, Color32::WHITE);
-                }
-
-                // Draw accessory overlay when standing/walking/playing/petting
-                if pet.accessory != AccessoryId::None
-                    && !matches!(pet.state, crate::sim::PetState::Sleep)
-                    && let Some(acc_tex) = accessory_textures.get(&pet.accessory)
-                {
-                    let (au0, au1) = if pet.facing == Facing::Right {
-                        (1.0, 0.0)
-                    } else {
-                        (0.0, 1.0)
-                    };
-                    let acc_uv = Rect::from_min_max(Pos2::new(au0, 0.0), Pos2::new(au1, 1.0));
-                    painter.image(acc_tex.id(), rect, acc_uv, Color32::WHITE);
-                }
+                sprite_render::draw_pet_with_accessory(
+                    painter,
+                    base_rect,
+                    assets,
+                    skin_textures,
+                    accessory_textures,
+                    &pet.species,
+                    &pet.skin_id,
+                    pet.accessory,
+                    pet.state.animation(),
+                    pet.facing,
+                    pet.anim_time,
+                    pet.squash,
+                    false,
+                );
             }
 
             // Draw particles
@@ -118,7 +100,7 @@ pub fn render_overlay(
                 let pos = Pos2::new(p.x, p.y);
                 match &p.kind {
                     ParticleKind::Heart => {
-                        draw_pixel_heart(
+                        sprite_render::draw_pixel_heart(
                             painter,
                             pos,
                             Color32::from_rgba_unmultiplied(244, 114, 182, a),
@@ -354,23 +336,4 @@ pub fn render_overlay(
         });
 
     actions
-}
-
-fn draw_pixel_heart(painter: &egui::Painter, center: Pos2, color: Color32) {
-    let p = 2.0;
-    let pattern: [&str; 5] = [".#.#.", "#####", "#####", ".###.", "..#.."];
-    let ox = center.x - 2.5 * p;
-    let oy = center.y - 2.5 * p;
-    for (row, line) in pattern.iter().enumerate() {
-        for (col, ch) in line.chars().enumerate() {
-            if ch == '#' {
-                let r = Rect::from_min_size(
-                    Pos2::new(ox + col as f32 * p, oy + row as f32 * p),
-                    Vec2::splat(p),
-                );
-                painter.rect_filled(r, CornerRadius::ZERO, color);
-                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::NONE, StrokeKind::Outside);
-            }
-        }
-    }
 }

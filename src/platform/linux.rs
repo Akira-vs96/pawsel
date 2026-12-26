@@ -189,22 +189,22 @@ impl X11OverlayHelper {
                 intern(conn, b"_NET_WM_STATE_SKIP_TASKBAR"),
                 intern(conn, b"_NET_WM_STATE_SKIP_PAGER"),
             ) {
-                send_ewmh_client_message(conn, root, win, atom_state, [1, skip_tb, skip_pg, 2, 0]);
+                send_ewmh_client_message(conn, root, win, atom_state, [1, skip_tb, skip_pg, 1, 0]);
             }
             // Add STICKY (all virtual desktops)
             if let Some(sticky) = intern(conn, b"_NET_WM_STATE_STICKY") {
-                send_ewmh_client_message(conn, root, win, atom_state, [1, sticky, 0, 2, 0]);
+                send_ewmh_client_message(conn, root, win, atom_state, [1, sticky, 0, 1, 0]);
             }
             // Remove MAXIMIZED_HORZ & MAXIMIZED_VERT so Mutter keeps it in the floating above layer
             if let (Some(max_h), Some(max_v)) = (
                 intern(conn, b"_NET_WM_STATE_MAXIMIZED_HORZ"),
                 intern(conn, b"_NET_WM_STATE_MAXIMIZED_VERT"),
             ) {
-                send_ewmh_client_message(conn, root, win, atom_state, [0, max_h, max_v, 2, 0]);
+                send_ewmh_client_message(conn, root, win, atom_state, [0, max_h, max_v, 1, 0]);
             }
             // Pin to ALL virtual workspaces (0xFFFFFFFF)
             if let Some(atom_desktop) = intern(conn, b"_NET_WM_DESKTOP") {
-                send_ewmh_client_message(conn, root, win, atom_desktop, [0xFFFF_FFFF, 2, 0, 0, 0]);
+                send_ewmh_client_message(conn, root, win, atom_desktop, [0xFFFF_FFFF, 1, 0, 0, 0]);
             }
             self.hints_applied = true;
         }
@@ -213,7 +213,7 @@ impl X11OverlayHelper {
             && let Some(above) = intern(conn, b"_NET_WM_STATE_ABOVE")
         {
             let action = if always_on_top { 1 } else { 0 };
-            send_ewmh_client_message(conn, root, win, atom_state, [action, above, 0, 2, 0]);
+            send_ewmh_client_message(conn, root, win, atom_state, [action, above, 0, 1, 0]);
             self.last_always_on_top = Some(always_on_top);
         }
 

@@ -100,6 +100,7 @@ fn main() -> eframe::Result<()> {
         .with_transparent(true)
         .with_resizable(false)
         .with_taskbar(false)
+        .with_active(false)
         .with_position([bounds.x, bounds.y])
         .with_inner_size([bounds.width.max(320.0), bounds.height.max(240.0)]);
     if cfg.system.always_on_top {
