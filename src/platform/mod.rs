@@ -1,5 +1,7 @@
 use std::path::Path;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
 use raw_window_handle::RawWindowHandle;
 
@@ -189,12 +191,19 @@ pub struct ClickThroughController {
     inner: linux::X11OverlayHelper,
     #[cfg(target_os = "windows")]
     inner: windows::Win32OverlayHelper,
+    #[cfg(target_os = "linux")]
     last_rects: Vec<(i32, i32, i32, i32)>,
+    #[cfg(target_os = "linux")]
     scratch_quantized: Vec<(i32, i32, i32, i32)>,
+    #[cfg(target_os = "linux")]
     last_full: bool,
+    #[cfg(target_os = "linux")]
     last_vp_size: (i32, i32),
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
     last_passthrough: Option<bool>,
+    #[cfg(target_os = "linux")]
     last_shape_update: Instant,
+    #[cfg(target_os = "linux")]
     shape_initialized: bool,
 }
 
@@ -211,12 +220,19 @@ impl ClickThroughController {
             inner: linux::X11OverlayHelper::new(),
             #[cfg(target_os = "windows")]
             inner: windows::Win32OverlayHelper::new(),
+            #[cfg(target_os = "linux")]
             last_rects: Vec::with_capacity(8),
+            #[cfg(target_os = "linux")]
             scratch_quantized: Vec::with_capacity(8),
+            #[cfg(target_os = "linux")]
             last_full: false,
+            #[cfg(target_os = "linux")]
             last_vp_size: (0, 0),
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
             last_passthrough: None,
+            #[cfg(target_os = "linux")]
             last_shape_update: Instant::now(),
+            #[cfg(target_os = "linux")]
             shape_initialized: false,
         }
     }
@@ -264,23 +280,23 @@ impl ClickThroughController {
         cursor_local_logical: Option<(f32, f32)>,
     ) -> Option<bool> {
         let scale = pixels_per_point.max(0.5);
-        let vp_q = (
-            (viewport_size_logical.0 * scale).round() as i32,
-            (viewport_size_logical.1 * scale).round() as i32,
-        );
-        self.scratch_quantized.clear();
-        self.scratch_quantized.extend(rects_logical.iter().map(|r| {
-            (
-                (r.x * scale).floor() as i32,
-                (r.y * scale).floor() as i32,
-                (r.w * scale).ceil().max(1.0) as i32,
-                (r.h * scale).ceil().max(1.0) as i32,
-            )
-        }));
 
         #[cfg(target_os = "linux")]
         {
             let _ = cursor_local_logical;
+            let vp_q = (
+                (viewport_size_logical.0 * scale).round() as i32,
+                (viewport_size_logical.1 * scale).round() as i32,
+            );
+            self.scratch_quantized.clear();
+            self.scratch_quantized.extend(rects_logical.iter().map(|r| {
+                (
+                    (r.x * scale).floor() as i32,
+                    (r.y * scale).floor() as i32,
+                    (r.w * scale).ceil().max(1.0) as i32,
+                    (r.h * scale).ceil().max(1.0) as i32,
+                )
+            }));
             let now = Instant::now();
             if !should_update_input_shape(
                 self.shape_initialized,
@@ -323,11 +339,7 @@ impl ClickThroughController {
         }
         #[cfg(target_os = "windows")]
         {
-            self.shape_initialized = true;
-            self.last_full = full_window_interactive;
-            self.last_vp_size = vp_q;
-            self.last_rects.clear();
-            self.last_rects.extend_from_slice(&self.scratch_quantized);
+            let _ = viewport_size_logical;
             let desired_passthrough = if full_window_interactive {
                 false
             } else {
@@ -356,10 +368,14 @@ impl ClickThroughController {
         }
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
         {
-            let _ = (handle, cursor_local_logical, full_window_interactive);
-            self.shape_initialized = true;
-            self.last_rects.clear();
-            self.last_rects.extend_from_slice(&self.scratch_quantized);
+            let _ = (
+                handle,
+                rects_logical,
+                pixels_per_point,
+                viewport_size_logical,
+                full_window_interactive,
+                cursor_local_logical,
+            );
             None
         }
     }
