@@ -166,46 +166,15 @@ impl PawselApp {
 
     fn ensure_textures(&mut self, ctx: &egui::Context, shared: &mut SharedState) {
         let rev = shared.assets.revision();
-        if self.synced_assets_revision == rev && !shared.accessory_textures.is_empty() {
-            return;
-        }
+        upload_needed_textures(ctx, shared, self.show_manager);
 
-        let opts = TextureOptions::NEAREST;
-        let active_ids: Vec<(String, u64)> = shared
-            .assets
-            .all_skins()
-            .map(|s| (s.manifest.id.clone(), s.revision))
-            .collect();
-
-        for (id, skin_rev) in active_ids {
-            let needs_upload = shared
+        // Prune removed custom skins only when asset revision advances
+        if self.synced_assets_revision != rev {
+            shared
                 .skin_textures
-                .get(&id)
-                .is_none_or(|(cached_rev, _)| *cached_rev != skin_rev);
-            if needs_upload && let Some(skin) = shared.assets.get_skin_exact(&id) {
-                let size = [skin.sheet.width() as usize, skin.sheet.height() as usize];
-                let img = ColorImage::from_rgba_unmultiplied(size, skin.sheet.as_raw());
-                let tex = ctx.load_texture(format!("skin_{id}_{skin_rev}"), img, opts);
-                shared.skin_textures.insert(id, (skin_rev, tex));
-            }
+                .retain(|id, _| shared.assets.get_skin_exact(id).is_some());
+            self.synced_assets_revision = rev;
         }
-        // Prune removed custom skins to prevent GPU texture leaks
-        shared
-            .skin_textures
-            .retain(|id, _| shared.assets.get_skin_exact(id).is_some());
-
-        for acc in AccessoryId::ALL {
-            if acc == AccessoryId::None || shared.accessory_textures.contains_key(&acc) {
-                continue;
-            }
-            if let Some(rgba) = shared.assets.accessory_image(acc) {
-                let size = [rgba.width() as usize, rgba.height() as usize];
-                let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-                let tex = ctx.load_texture(format!("acc_{acc:?}"), img, opts);
-                shared.accessory_textures.insert(acc, tex);
-            }
-        }
-        self.synced_assets_revision = rev;
     }
 
     fn persist_config(&self, shared: &mut SharedState) {
@@ -583,12 +552,12 @@ impl PawselApp {
                 }
                 ManagerAction::ExportSkinToCustom(skin_id) => {
                     if let Some(skin) = shared.assets.get_skin_exact(&skin_id).cloned() {
-                        let mut manifest = skin.manifest;
+                        let mut manifest = skin.manifest.clone();
                         if !skin.is_custom {
                             manifest.id = format!("{}_copy", manifest.id);
                             manifest.name = format!("{} Copy", manifest.name);
                         }
-                        match shared.assets.save_custom_skin(&manifest, &skin.sheet) {
+                        match shared.assets.save_custom_skin(&manifest, skin.sheet()) {
                             Ok(dir) => {
                                 shared.manager_state.status_banner =
                                     Some((format!("Exported skin to {}", dir.display()), true));
@@ -839,7 +808,7 @@ impl eframe::App for PawselApp {
                 let is_minimized = vctx.input(|i| i.viewport().minimized == Some(true));
                 let mgr_dt = vctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
 
-                let (has_actions, animate_preview) = {
+                let (has_actions, animate_preview, uploaded_now) = {
                     let mut st = shared_ref.lock().unwrap_or_else(|e| e.into_inner());
                     if close_req {
                         st.manager_close_requested = true;
@@ -847,6 +816,9 @@ impl eframe::App for PawselApp {
                     if quit_req {
                         st.manager_should_quit = true;
                     }
+                    let mut uploaded = upload_needed_textures(&vctx, &mut st, true);
+                    let prev_tab = st.manager_state.tab;
+                    let prev_species = st.manager_state.selected_species.clone();
                     let tray_available = st.tray_available;
                     let pets_visible = st.pets_visible;
                     let backend = st.backend;
@@ -878,15 +850,24 @@ impl eframe::App for PawselApp {
                         overlay_fps,
                         mgr_dt,
                     );
+                    let tab_or_species_changed = manager_state.tab != prev_tab
+                        || manager_state.selected_species != prev_species;
                     let had = !actions.is_empty() || close_req || quit_req;
                     pending_manager_actions.extend(actions);
                     let anim_tab =
                         matches!(manager_state.tab, ManagerTab::ChoosePet | ManagerTab::Skins);
-                    (had, anim_tab)
+                    if tab_or_species_changed {
+                        let _ = upload_needed_textures(&vctx, &mut st, true);
+                        uploaded = true;
+                    }
+                    (had, anim_tab, uploaded)
                 };
 
-                if has_actions {
+                if has_actions || uploaded_now {
                     vctx.request_repaint_of(ViewportId::ROOT);
+                }
+                if uploaded_now {
+                    vctx.request_repaint_of(mgr_id);
                 }
                 if is_focused && !is_minimized && animate_preview {
                     vctx.request_repaint_after_for(Duration::from_millis(50), mgr_id);
@@ -897,6 +878,75 @@ impl eframe::App for PawselApp {
         // Independent overlay repaint tick (never gated on Manager focus)
         ctx.request_repaint_after_for(Duration::from_millis(interval_ms), ViewportId::ROOT);
     }
+}
+
+fn upload_needed_textures(
+    ctx: &egui::Context,
+    shared: &mut SharedState,
+    include_manager: bool,
+) -> bool {
+    use std::collections::BTreeSet;
+
+    let opts = TextureOptions::NEAREST;
+    let mut uploaded = false;
+    let mut needed: BTreeSet<String> = shared
+        .world
+        .pets
+        .iter()
+        .map(|p| p.skin_id.clone())
+        .collect();
+    if include_manager {
+        match shared.manager_state.tab {
+            ManagerTab::ChoosePet => {
+                for sp in SpeciesId::BUILTIN {
+                    needed.insert(sp.default_skin_id().to_string());
+                }
+            }
+            ManagerTab::Skins => {
+                needed.insert(shared.manager_state.selected_skin_id.clone());
+                for s in shared
+                    .assets
+                    .skins_for_species(&shared.manager_state.selected_species)
+                {
+                    needed.insert(s.manifest.id.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    for id in needed {
+        let Some(skin) = shared.assets.get_skin_exact(&id) else {
+            continue;
+        };
+        let skin_rev = skin.revision;
+        let needs_upload = shared
+            .skin_textures
+            .get(&id)
+            .is_none_or(|(cached_rev, _)| *cached_rev != skin_rev);
+        if needs_upload {
+            let sheet = skin.sheet();
+            let size = [sheet.width() as usize, sheet.height() as usize];
+            let img = ColorImage::from_rgba_unmultiplied(size, sheet.as_raw());
+            let tex = ctx.load_texture(format!("skin_{id}_{skin_rev}"), img, opts);
+            shared.skin_textures.insert(id, (skin_rev, tex));
+            uploaded = true;
+        }
+    }
+
+    for acc in AccessoryId::ALL {
+        if acc == AccessoryId::None || shared.accessory_textures.contains_key(&acc) {
+            continue;
+        }
+        if let Some(rgba) = shared.assets.accessory_image(acc) {
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let tex = ctx.load_texture(format!("acc_{acc:?}"), img, opts);
+            shared.accessory_textures.insert(acc, tex);
+            uploaded = true;
+        }
+    }
+    uploaded
 }
 
 pub fn compute_target_bounds(monitors: &[MonitorRect], config: &AppConfig) -> VirtualBounds {

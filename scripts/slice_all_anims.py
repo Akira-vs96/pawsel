@@ -31,6 +31,7 @@ ARTIFACT_DIR = Path(
 )
 
 SPECIES = ["bunny", "cat", "dog", "fox", "frog", "duck"]
+EXTRA_SHEETS = ["cat_tortoiseshell"]
 ROWS = ["idle", "walk", "jump", "eat", "sleep", "pet"]
 COLS = 4
 FRAME_SIZE = 64
@@ -259,6 +260,12 @@ def main() -> None:
         packed = slice_species(sp)
         packed_sheets[sp] = packed
         make_preview(packed, sp.upper(), ARTIFACT_DIR / f"preview_{sp}.png")
+
+    for extra in EXTRA_SHEETS:
+        if (RAW_DIR / f"{extra}_anim_sheet.png").exists():
+            packed = slice_species(extra)
+            packed_sheets[extra] = packed
+            make_preview(packed, extra.upper(), ARTIFACT_DIR / f"preview_{extra}.png")
 
     # Generate 3 multi-frame Bunny palette variants from the sliced bunny sheet
     bunny_base = packed_sheets["bunny"]

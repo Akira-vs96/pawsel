@@ -6,7 +6,7 @@ use eframe::egui::{
 };
 
 use crate::assets::{
-    AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor_for_skin,
+    AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor_for_skin_id,
 };
 use crate::sim::Facing;
 
@@ -198,7 +198,13 @@ pub fn draw_pet_with_accessory(
         && let Some(acc_tex) = accessory_textures.get(&accessory)
         && !(skin.is_retro && anim == AnimationKind::Sleep)
     {
-        let anchor = accessory_anchor_for_skin(species, accessory, anim, is_multiframe);
+        let anchor = accessory_anchor_for_skin_id(
+            species,
+            &skin.manifest.id,
+            accessory,
+            anim,
+            is_multiframe,
+        );
         let rel_x = if facing == Facing::Right {
             1.0 - anchor.rel_x
         } else {

@@ -759,8 +759,13 @@ fn render_skins(
                         );
                     });
                     ui.add_space(6.0);
+                    let inner_avail = (ui.available_width() - 22.0).max(240.0);
+                    let acc_cols: usize = if inner_avail >= 360.0 { 4 } else { 3 };
+                    let acc_tile_w = ((inner_avail - (acc_cols as f32 - 1.0) * 6.0)
+                        / acc_cols as f32)
+                        .clamp(76.0, 124.0);
                     egui::Grid::new("accessories_grid")
-                        .num_columns(4)
+                        .num_columns(acc_cols)
                         .spacing(Vec2::new(6.0, 6.0))
                         .show(ui, |ui| {
                             for (idx, acc) in AccessoryId::ALL.iter().enumerate() {
@@ -782,10 +787,11 @@ fn render_skins(
                                     .corner_radius(CornerRadius::same(8))
                                     .inner_margin(egui::Margin::symmetric(6, 5))
                                     .show(ui, |ui| {
-                                        ui.set_min_size(Vec2::new(98.0, 58.0));
+                                        ui.set_min_size(Vec2::new(acc_tile_w - 12.0, 56.0));
+                                        ui.set_max_width(acc_tile_w - 12.0);
                                         ui.vertical_centered(|ui| {
                                             let (r, _) = ui.allocate_exact_size(
-                                                Vec2::splat(32.0),
+                                                Vec2::splat(30.0),
                                                 Sense::hover(),
                                             );
                                             if *acc == AccessoryId::None {
@@ -834,7 +840,7 @@ fn render_skins(
                                         });
                                     }
                                 }
-                                if (idx + 1) % 4 == 0 {
+                                if (idx + 1) % acc_cols == 0 {
                                     ui.end_row();
                                 }
                             }
@@ -850,8 +856,12 @@ fn render_skins(
                 skins = assets.all_skins().collect();
             }
 
+            let skins_avail = ui.available_width().max(260.0);
+            let skin_cols: usize = 3;
+            let skin_tile_w = ((skins_avail - (skin_cols as f32 - 1.0) * 10.0) / skin_cols as f32)
+                .clamp(108.0, 168.0);
             egui::Grid::new("skins_grid")
-                .num_columns(3)
+                .num_columns(skin_cols)
                 .spacing(Vec2::new(10.0, 10.0))
                 .show(ui, |ui| {
                     for (idx, skin) in skins.iter().enumerate() {
@@ -871,9 +881,10 @@ fn render_skins(
                                 },
                             ))
                             .corner_radius(CornerRadius::same(10))
-                            .inner_margin(egui::Margin::same(10))
+                            .inner_margin(egui::Margin::same(8))
                             .show(ui, |ui| {
-                                ui.set_min_size(Vec2::new(132.0, 100.0));
+                                ui.set_min_size(Vec2::new(skin_tile_w - 16.0, 96.0));
+                                ui.set_max_width(skin_tile_w - 16.0);
                                 ui.vertical_centered(|ui| {
                                     draw_skin_preview(
                                         ui,

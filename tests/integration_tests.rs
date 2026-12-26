@@ -49,11 +49,11 @@ fn builtin_species_and_skins_load_cleanly() {
         );
         assert_eq!(default_skin.manifest.frame_width, 64);
         assert_eq!(default_skin.manifest.frame_height, 64);
-        assert_eq!(default_skin.sheet.width(), 256);
-        assert_eq!(default_skin.sheet.height(), 384);
+        assert_eq!(default_skin.sheet_width(), 256);
+        assert_eq!(default_skin.sheet_height(), 384);
         assert_eq!(default_skin.manifest.name, "Default / Classic Pixel");
         assert_eq!(
-            default_skin.sheet.get_pixel(0, 0)[3],
+            default_skin.sheet().get_pixel(0, 0)[3],
             0,
             "Top-left corner must be transparent"
         );
@@ -83,14 +83,53 @@ fn builtin_species_and_skins_load_cleanly() {
         for skin in skins {
             validate_manifest_against_sheet(
                 &skin.manifest,
-                skin.sheet.width(),
-                skin.sheet.height(),
+                skin.sheet_width(),
+                skin.sheet_height(),
             )
             .expect("Built-in skin must pass manifest validation");
         }
     }
 
-    // Verify Bunny HD skins exist alongside Retro V1 skins
+    // Verify all 6 species have 7 Classic Pixel multi-frame skins (1 default + 6 new)
+    for species in SpeciesId::BUILTIN {
+        let classic: Vec<_> = mgr
+            .skins_for_species(&species)
+            .into_iter()
+            .filter(|s| !s.is_retro && !s.is_custom)
+            .collect();
+        assert_eq!(
+            classic.len(),
+            7,
+            "Expected 7 Classic Pixel multi-frame skins for {species:?}, got {}",
+            classic.len()
+        );
+        for s in classic {
+            assert_eq!((s.sheet_width(), s.sheet_height()), (256, 384));
+            assert!(!s.procedural_anim && s.has_baked_fx);
+        }
+    }
+
+    // Verify Cat has Tortoiseshell from raw sheet + Bunny has all 6 multi-frame variants
+    let cat_skins: Vec<_> = mgr
+        .skins_for_species(&SpeciesId::Cat)
+        .into_iter()
+        .map(|s| s.manifest.id.clone())
+        .collect();
+    for expected in [
+        "ginger_tabby",
+        "cat_tortoiseshell",
+        "cat_siamese",
+        "cat_calico",
+        "cat_black_panther",
+        "cat_british_blue",
+        "cat_ginger_tiger",
+    ] {
+        assert!(
+            cat_skins.contains(&expected.to_string()),
+            "Missing Cat skin {expected}"
+        );
+    }
+
     let bunny_skins: Vec<_> = mgr
         .skins_for_species(&SpeciesId::Bunny)
         .into_iter()
@@ -102,6 +141,8 @@ fn builtin_species_and_skins_load_cleanly() {
         "tuxedo_black",
         "cyber_bunny",
         "golden_caramel",
+        "mint_pistachio",
+        "galaxy_cosmos",
         "retro_v1_classic_white",
         "retro_v1_wizard_hat",
     ] {
@@ -111,17 +152,14 @@ fn builtin_species_and_skins_load_cleanly() {
         );
     }
 
-    // Verify Bunny recolors are 256x384 multi-frame while cyber_bunny stays procedural 64x64
-    for recolor_id in ["strawberry_pink", "tuxedo_black", "golden_caramel"] {
-        let s = mgr
-            .get_skin_exact(recolor_id)
-            .unwrap_or_else(|| panic!("Missing recolored bunny skin {recolor_id}"));
-        assert_eq!((s.sheet.width(), s.sheet.height()), (256, 384));
-        assert!(!s.procedural_anim && s.has_baked_fx);
-    }
-    let cyber = mgr.get_skin_exact("cyber_bunny").unwrap();
-    assert_eq!((cyber.sheet.width(), cyber.sheet.height()), (64, 64));
-    assert!(cyber.procedural_anim && !cyber.has_baked_fx);
+    // Verify lazy materialization on palette skins (not yet materialized until accessed)
+    let galaxy = mgr.get_skin_exact("galaxy_cosmos").unwrap();
+    assert!(!galaxy.is_materialized());
+    let g_sheet = galaxy.sheet();
+    assert!(galaxy.is_materialized());
+    assert_eq!((g_sheet.width(), g_sheet.height()), (256, 384));
+    let base_bunny = mgr.get_skin_exact("classic_white").unwrap().sheet();
+    assert_ne!(g_sheet.as_raw(), base_bunny.as_raw());
 
     // Verify all 6 wearable accessories load cleanly as 48x48 RGBA images with valid anchors
     for acc in AccessoryId::ALL {
@@ -804,5 +842,56 @@ fn all_six_species_24_frames_and_jump_phases() {
         }
     }
 
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn palette_skins_differ_and_optional_qa_sheet() {
+    let dir = unique_temp_dir("palette_qa");
+    let mgr = AssetManager::new(dir.clone());
+    let qa_dir = std::env::var_os("PAWSEL_QA_DIR").map(PathBuf::from);
+    let tile = 64u32;
+    let mut qa_img = qa_dir
+        .as_ref()
+        .map(|_| RgbaImage::new(7 * 2 * tile, 6 * tile));
+
+    for (si, sp) in SpeciesId::BUILTIN.iter().enumerate() {
+        let base = mgr.get_skin_exact(sp.default_skin_id()).unwrap().sheet();
+        let classic: Vec<_> = mgr
+            .skins_for_species(sp)
+            .into_iter()
+            .filter(|s| !s.is_retro && !s.is_custom)
+            .collect();
+        assert_eq!(classic.len(), 7);
+        for (ci, skin) in classic.iter().enumerate() {
+            let sheet = skin.sheet();
+            if skin.manifest.id != sp.default_skin_id() {
+                assert_ne!(
+                    sheet.as_raw(),
+                    base.as_raw(),
+                    "Skin {} must differ from base {}",
+                    skin.manifest.id,
+                    sp.default_skin_id()
+                );
+            }
+            if let Some(ref mut canvas) = qa_img {
+                let idle = skin.extract_frame(AnimationKind::Idle, 0);
+                let eat = skin.extract_frame(AnimationKind::Eat, 1);
+                let ox = (ci as u32) * 2 * tile;
+                let oy = (si as u32) * tile;
+                for y in 0..tile {
+                    for x in 0..tile {
+                        canvas.put_pixel(ox + x, oy + y, *idle.get_pixel(x, y));
+                        canvas.put_pixel(ox + tile + x, oy + y, *eat.get_pixel(x, y));
+                    }
+                }
+            }
+        }
+    }
+
+    if let (Some(out_dir), Some(img)) = (qa_dir, qa_img) {
+        fs::create_dir_all(&out_dir).unwrap();
+        img.save(out_dir.join("qa_all_skins_idle_eat.png")).unwrap();
+    }
     let _ = fs::remove_dir_all(&dir);
 }
