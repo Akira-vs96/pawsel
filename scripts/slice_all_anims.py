@@ -15,6 +15,7 @@ Outputs:
 """
 
 from collections import deque
+import os
 from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
@@ -23,13 +24,17 @@ ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = ROOT / "assets" / "raw"
 SPRITES_DIR = ROOT / "assets" / "sprites"
 ARTIFACT_DIR = Path(
-    "/home/akira/.gemini/antigravity/brain/1fb60291-be20-4ab0-9d0d-b14b858f010a"
+    os.environ.get(
+        "PAWSEL_PREVIEW_DIR",
+        "/home/akira/.gemini/antigravity/brain/93dec283-e2a4-4a5c-9f4c-b3610fb8ecf9/scratch",
+    )
 )
 
 SPECIES = ["bunny", "cat", "dog", "fox", "frog", "duck"]
 ROWS = ["idle", "walk", "jump", "eat", "sleep", "pet"]
 COLS = 4
 FRAME_SIZE = 64
+PAD = 2  # Minimum horizontal/top margin inside 64x64 frame
 BOTTOM_PAD = 2  # Floor line at y=62 (matches existing 64x64 sprites)
 
 
@@ -69,27 +74,27 @@ def clean_alpha_and_bg(arr: np.ndarray) -> np.ndarray:
     return out
 
 
-def find_clean_splits(alpha_mask: np.ndarray, count: int, axis: int, search: int = 32) -> list[int]:
-    """Find horizontal (axis=0) or vertical (axis=1) cell boundaries with zero opaque pixels."""
-    length = alpha_mask.shape[axis]
-    step = length // count
-    splits = [0]
-    for i in range(1, count):
-        nom = i * step
-        chosen = nom
-        for d in range(search + 1):
-            for cand in (nom + d, nom - d) if d > 0 else (nom,):
-                if 0 < cand < length:
-                    line = alpha_mask[cand, :] if axis == 0 else alpha_mask[:, cand]
-                    if not np.any(line):
-                        chosen = cand
-                        break
-            else:
-                continue
-            break
-        splits.append(chosen)
-    splits.append(length)
-    return splits
+def split_by_widest_gaps(mask_1d: np.ndarray, count: int) -> list[int]:
+    """Split a 1D alpha-projection mask into `count` segments using the widest empty gaps."""
+    idx = np.where(mask_1d)[0]
+    if len(idx) == 0:
+        raise RuntimeError("Empty alpha projection mask")
+    first, last = int(idx[0]), int(idx[-1])
+    gaps: list[tuple[int, int]] = []
+    in_gap = False
+    gap_start = 0
+    for i in range(first, last + 1):
+        if not mask_1d[i] and not in_gap:
+            in_gap = True
+            gap_start = i
+        elif mask_1d[i] and in_gap:
+            in_gap = False
+            gaps.append((i - gap_start, (gap_start + i) // 2))
+    if len(gaps) < count - 1:
+        raise RuntimeError(f"Expected at least {count - 1} gaps, found {len(gaps)}")
+    gaps.sort(key=lambda g: g[0], reverse=True)
+    chosen = sorted(gaps[: count - 1], key=lambda g: g[1])
+    return [0] + [mid for _, mid in chosen] + [len(mask_1d)]
 
 
 def make_preview(packed: Image.Image, title: str, out_path: Path) -> None:
@@ -134,8 +139,8 @@ def slice_species(species: str) -> Image.Image:
     raw_arr = clean_alpha_and_bg(np.array(Image.open(raw_path).convert("RGBA")))
     alpha_mask = raw_arr[:, :, 3] > 0
 
-    y_splits = find_clean_splits(alpha_mask, len(ROWS), axis=0)
-    x_splits = find_clean_splits(alpha_mask, COLS, axis=1)
+    y_splits = split_by_widest_gaps(np.any(alpha_mask, axis=1), len(ROWS))
+    x_splits = split_by_widest_gaps(np.any(alpha_mask, axis=0), COLS)
 
     cells = []
     max_w = 0
@@ -158,7 +163,7 @@ def slice_species(species: str) -> Image.Image:
             row_items.append((crop, body_cx))
         cells.append(row_items)
 
-    scale = min((FRAME_SIZE - 2) / max_w, (FRAME_SIZE - BOTTOM_PAD - 2) / max_h)
+    scale = min((FRAME_SIZE - 2 * PAD) / max_w, (FRAME_SIZE - BOTTOM_PAD - PAD) / max_h)
     packed = Image.new("RGBA", (COLS * FRAME_SIZE, len(ROWS) * FRAME_SIZE), (0, 0, 0, 0))
 
     floor_ys = set()
@@ -170,8 +175,14 @@ def slice_species(species: str) -> Image.Image:
             resized = crop.resize((nw, nh), Image.Resampling.NEAREST)
             canvas = Image.new("RGBA", (FRAME_SIZE, FRAME_SIZE), (0, 0, 0, 0))
             ox = round(FRAME_SIZE * 0.5 - body_cx * scale)
-            ox = max(0, min(FRAME_SIZE - nw, ox))
-            oy = max(0, FRAME_SIZE - BOTTOM_PAD - nh)
+            ox = max(PAD, min(FRAME_SIZE - PAD - nw, ox))
+            oy = FRAME_SIZE - BOTTOM_PAD - nh
+            bbox = resized.getbbox()
+            if bbox is not None and bbox[3] < nh:
+                oy += nh - bbox[3]
+            oy = max(0, oy)
+            if bbox is not None and oy + bbox[3] > FRAME_SIZE - BOTTOM_PAD:
+                oy = max(0, FRAME_SIZE - BOTTOM_PAD - bbox[3])
             canvas.paste(resized, (ox, oy), resized)
             canvas.save(out_dir / f"{row_name}_{c}.png")
             packed.paste(canvas, (c * FRAME_SIZE, r * FRAME_SIZE), canvas)
@@ -180,7 +191,7 @@ def slice_species(species: str) -> Image.Image:
     dest = SPRITES_DIR / f"{species}_sheet.png"
     packed.save(dest)
     print(
-        f"[{species:5s}] y_splits={y_splits} max={max_w}x{max_h} scale={scale:.4f} "
+        f"[{species:5s}] y_splits={y_splits} x_splits={x_splits} max={max_w}x{max_h} scale={scale:.4f} "
         f"floor_ys={sorted(floor_ys)} -> {dest.relative_to(ROOT)}"
     )
     return packed
@@ -209,16 +220,9 @@ def recolor_bunny_sheet(
     is_warm_or_green = ((r - g) > 22) | ((g - r) > 18) | ((r - b) > 28)
     is_neutral = opaque & (sat <= 60) & (~is_warm_or_green)
 
-    # Protect pure dark eyes/pupils in non-outline interior? Actually tinting very dark outline slightly looks cohesive
+    # Protect pure dark eyes/pupils? Slightly tinting very dark outline looks cohesive
     is_outline = is_neutral & (lum < 85)
     is_fur = is_neutral & (lum >= 85)
-
-    # Do NOT recolor the Sleep frame 1 white Z speech bubble (row 4, col 1, top-left region)
-    h, w = a.shape
-    yy, xx = np.mgrid[0:h, 0:w]
-    z_bubble = (yy >= 4 * 64) & (yy < 4 * 64 + 42) & (xx >= 64) & (xx < 64 + 26)
-    is_fur = is_fur & (~z_bubble)
-    is_outline = is_outline & (~z_bubble)
 
     # Smooth piecewise ramp from shadow (lum=110) -> mid (lum=210) -> highlight (lum=255)
     out = arr.copy()

@@ -483,34 +483,34 @@ pub fn accessory_anchor_for_skin(
         (SpeciesId::Bunny, AnimationKind::Sleep, AccessoryId::Backpack) => anchor(0.64, 0.68, 0.36),
 
         // ---- Cat (6x4 64x64) ----
-        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::WizardHat) => anchor(0.40, 0.22, 0.48),
-        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::StrawHat) => anchor(0.40, 0.26, 0.48),
-        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Crown) => anchor(0.40, 0.24, 0.34),
-        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Glasses) => anchor(0.39, 0.48, 0.36),
-        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Bowtie) => anchor(0.40, 0.71, 0.28),
+        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::WizardHat) => anchor(0.40, 0.25, 0.48),
+        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::StrawHat) => anchor(0.40, 0.29, 0.48),
+        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Crown) => anchor(0.40, 0.28, 0.34),
+        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Glasses) => anchor(0.39, 0.50, 0.36),
+        (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Bowtie) => anchor(0.40, 0.72, 0.28),
         (SpeciesId::Cat, AnimationKind::Idle, AccessoryId::Backpack) => anchor(0.66, 0.69, 0.36),
-        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::WizardHat) => anchor(0.33, 0.27, 0.46),
-        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::StrawHat) => anchor(0.33, 0.31, 0.46),
-        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::Crown) => anchor(0.33, 0.30, 0.32),
-        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::Glasses) => anchor(0.31, 0.52, 0.34),
+        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::WizardHat) => anchor(0.33, 0.29, 0.46),
+        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::StrawHat) => anchor(0.33, 0.33, 0.46),
+        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::Crown) => anchor(0.33, 0.32, 0.32),
+        (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::Glasses) => anchor(0.31, 0.53, 0.34),
         (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::Bowtie) => anchor(0.34, 0.74, 0.26),
         (SpeciesId::Cat, AnimationKind::Walk, AccessoryId::Backpack) => anchor(0.60, 0.64, 0.36),
-        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::WizardHat) => anchor(0.34, 0.32, 0.44),
-        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::StrawHat) => anchor(0.34, 0.36, 0.44),
-        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::Crown) => anchor(0.34, 0.35, 0.32),
-        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::Glasses) => anchor(0.32, 0.56, 0.34),
+        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::WizardHat) => anchor(0.34, 0.35, 0.44),
+        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::StrawHat) => anchor(0.34, 0.39, 0.44),
+        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::Crown) => anchor(0.34, 0.38, 0.32),
+        (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::Glasses) => anchor(0.32, 0.57, 0.34),
         (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::Bowtie) => anchor(0.35, 0.76, 0.26),
         (SpeciesId::Cat, AnimationKind::Jump, AccessoryId::Backpack) => anchor(0.60, 0.66, 0.35),
-        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::WizardHat) => anchor(0.45, 0.22, 0.46),
-        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::StrawHat) => anchor(0.45, 0.26, 0.46),
-        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::Crown) => anchor(0.45, 0.24, 0.32),
-        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::Glasses) => anchor(0.44, 0.47, 0.34),
+        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::WizardHat) => anchor(0.45, 0.25, 0.46),
+        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::StrawHat) => anchor(0.45, 0.29, 0.46),
+        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::Crown) => anchor(0.45, 0.28, 0.32),
+        (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::Glasses) => anchor(0.44, 0.49, 0.34),
         (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::Bowtie) => anchor(0.46, 0.71, 0.24),
         (SpeciesId::Cat, AnimationKind::Eat, AccessoryId::Backpack) => anchor(0.68, 0.69, 0.34),
-        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::WizardHat) => anchor(0.32, 0.49, 0.42),
-        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::StrawHat) => anchor(0.32, 0.53, 0.42),
-        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::Crown) => anchor(0.32, 0.52, 0.30),
-        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::Glasses) => anchor(0.30, 0.74, 0.30),
+        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::WizardHat) => anchor(0.32, 0.53, 0.42),
+        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::StrawHat) => anchor(0.32, 0.57, 0.42),
+        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::Crown) => anchor(0.32, 0.56, 0.30),
+        (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::Glasses) => anchor(0.30, 0.75, 0.30),
         (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::Bowtie) => anchor(0.32, 0.85, 0.22),
         (SpeciesId::Cat, AnimationKind::Sleep, AccessoryId::Backpack) => anchor(0.66, 0.68, 0.36),
 
@@ -548,46 +548,46 @@ pub fn accessory_anchor_for_skin(
 
         // ---- Red Fox (6x4 64x64) ----
         (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::WizardHat) => {
-            anchor(0.31, 0.24, 0.44)
+            anchor(0.28, 0.36, 0.42)
         }
-        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::StrawHat) => anchor(0.31, 0.28, 0.44),
-        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Crown) => anchor(0.31, 0.26, 0.32),
-        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Glasses) => anchor(0.30, 0.47, 0.34),
-        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Bowtie) => anchor(0.33, 0.68, 0.26),
-        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Backpack) => anchor(0.58, 0.66, 0.34),
+        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::StrawHat) => anchor(0.28, 0.40, 0.42),
+        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Crown) => anchor(0.28, 0.38, 0.30),
+        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Glasses) => anchor(0.27, 0.56, 0.32),
+        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Bowtie) => anchor(0.30, 0.73, 0.24),
+        (SpeciesId::RedFox, AnimationKind::Idle, AccessoryId::Backpack) => anchor(0.56, 0.68, 0.32),
         (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::WizardHat) => {
-            anchor(0.27, 0.29, 0.44)
+            anchor(0.26, 0.39, 0.42)
         }
-        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::StrawHat) => anchor(0.27, 0.33, 0.44),
-        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Crown) => anchor(0.27, 0.31, 0.32),
-        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Glasses) => anchor(0.26, 0.51, 0.32),
-        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Bowtie) => anchor(0.30, 0.72, 0.26),
-        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Backpack) => anchor(0.54, 0.64, 0.34),
+        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::StrawHat) => anchor(0.26, 0.43, 0.42),
+        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Crown) => anchor(0.26, 0.41, 0.30),
+        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Glasses) => anchor(0.24, 0.58, 0.32),
+        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Bowtie) => anchor(0.29, 0.74, 0.24),
+        (SpeciesId::RedFox, AnimationKind::Walk, AccessoryId::Backpack) => anchor(0.54, 0.67, 0.32),
         (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::WizardHat) => {
-            anchor(0.28, 0.34, 0.42)
+            anchor(0.27, 0.43, 0.40)
         }
-        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::StrawHat) => anchor(0.28, 0.38, 0.42),
-        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Crown) => anchor(0.28, 0.36, 0.30),
-        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Glasses) => anchor(0.27, 0.56, 0.32),
-        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Bowtie) => anchor(0.31, 0.75, 0.25),
-        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Backpack) => anchor(0.54, 0.65, 0.33),
-        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::WizardHat) => anchor(0.41, 0.24, 0.44),
-        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::StrawHat) => anchor(0.41, 0.28, 0.44),
-        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Crown) => anchor(0.41, 0.26, 0.32),
-        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Glasses) => anchor(0.40, 0.47, 0.32),
-        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Bowtie) => anchor(0.42, 0.69, 0.24),
-        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Backpack) => anchor(0.64, 0.69, 0.32),
+        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::StrawHat) => anchor(0.27, 0.47, 0.40),
+        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Crown) => anchor(0.27, 0.45, 0.28),
+        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Glasses) => anchor(0.25, 0.61, 0.30),
+        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Bowtie) => anchor(0.30, 0.76, 0.23),
+        (SpeciesId::RedFox, AnimationKind::Jump, AccessoryId::Backpack) => anchor(0.54, 0.67, 0.31),
+        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::WizardHat) => anchor(0.38, 0.36, 0.42),
+        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::StrawHat) => anchor(0.38, 0.40, 0.42),
+        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Crown) => anchor(0.38, 0.38, 0.30),
+        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Glasses) => anchor(0.37, 0.56, 0.30),
+        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Bowtie) => anchor(0.39, 0.74, 0.22),
+        (SpeciesId::RedFox, AnimationKind::Eat, AccessoryId::Backpack) => anchor(0.60, 0.71, 0.30),
         (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::WizardHat) => {
-            anchor(0.30, 0.50, 0.40)
+            anchor(0.29, 0.60, 0.38)
         }
         (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::StrawHat) => {
-            anchor(0.30, 0.54, 0.40)
+            anchor(0.29, 0.64, 0.38)
         }
-        (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Crown) => anchor(0.30, 0.52, 0.28),
-        (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Glasses) => anchor(0.29, 0.74, 0.28),
-        (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Bowtie) => anchor(0.31, 0.85, 0.20),
+        (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Crown) => anchor(0.29, 0.62, 0.26),
+        (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Glasses) => anchor(0.27, 0.79, 0.26),
+        (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Bowtie) => anchor(0.30, 0.87, 0.19),
         (SpeciesId::RedFox, AnimationKind::Sleep, AccessoryId::Backpack) => {
-            anchor(0.62, 0.68, 0.34)
+            anchor(0.60, 0.70, 0.32)
         }
 
         // ---- Frog (6x4 64x64) ----

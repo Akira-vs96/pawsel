@@ -116,11 +116,19 @@ impl PawselApp {
             tray.available
         );
 
+        let mut manager_state = ManagerState::default();
+        if let Some(first) = world.pets.first() {
+            manager_state.selected_pet_id = Some(first.id);
+            manager_state.selected_species = first.species.clone();
+            manager_state.selected_skin_id = first.skin_id.clone();
+            manager_state.selected_accessory = first.accessory;
+        }
+
         let shared = Arc::new(Mutex::new(SharedState {
             config,
             assets,
             world,
-            manager_state: ManagerState::default(),
+            manager_state,
             skin_textures: HashMap::new(),
             accessory_textures: HashMap::new(),
             monitors,
@@ -349,6 +357,19 @@ impl PawselApp {
                         pet.state = crate::sim::PetState::Fall;
                     }
                 }
+                OverlayAction::SetAccessory(id, acc) => {
+                    let mut updated = false;
+                    if let Some(pet) = shared.world.get_pet_mut(id) {
+                        pet.accessory = acc;
+                        updated = true;
+                    }
+                    if updated {
+                        if shared.manager_state.selected_pet_id == Some(id) {
+                            shared.manager_state.selected_accessory = acc;
+                        }
+                        self.persist_config(shared);
+                    }
+                }
                 OverlayAction::ToggleAlwaysOnTop => {
                     shared.config.system.always_on_top = !shared.config.system.always_on_top;
                     self.persist_config(shared);
@@ -479,6 +500,12 @@ impl PawselApp {
                         self.persist_config(shared);
                         shared.manager_state.status_banner =
                             Some((format!("Applied skin '{skin_id}' to {name}"), true));
+                    }
+                }
+                ManagerAction::SetAccessory { pet_id, accessory } => {
+                    if let Some(pet) = shared.world.get_pet_mut(pet_id) {
+                        pet.accessory = accessory;
+                        self.persist_config(shared);
                     }
                 }
                 ManagerAction::SaveEditorSkin => {
@@ -640,6 +667,9 @@ impl PawselApp {
             if let Some(menu_r) = self.overlay_interaction.context_menu_rect {
                 self.hitbox_scratch.push(menu_r.expand(2.0));
             }
+            if let Some(sub_r) = self.overlay_interaction.context_submenu_rect {
+                self.hitbox_scratch.push(sub_r.expand(2.0));
+            }
         }
 
         let full_interactive =
@@ -795,8 +825,8 @@ impl eframe::App for PawselApp {
             let mgr_id = ViewportId::from_hash_of("pawsel_manager");
             let builder = ViewportBuilder::default()
                 .with_title("Pawsel — Companion Manager & Studio")
-                .with_inner_size([980.0, 680.0])
-                .with_min_inner_size([760.0, 520.0])
+                .with_inner_size([1040.0, 680.0])
+                .with_min_inner_size([820.0, 520.0])
                 .with_decorations(true)
                 .with_transparent(false);
 

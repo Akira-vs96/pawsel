@@ -37,6 +37,10 @@ pub enum ManagerAction {
         skin_id: String,
         accessory: AccessoryId,
     },
+    SetAccessory {
+        pet_id: PetId,
+        accessory: AccessoryId,
+    },
     SaveEditorSkin,
     ImportSpriteFile(PathBuf),
     OpenSkinsFolder,
@@ -124,7 +128,7 @@ pub fn render_manager(
     // Left sidebar matching storyboard
     egui::Panel::left("pawsel_sidebar")
         .resizable(false)
-        .exact_size(196.0)
+        .exact_size(182.0)
         .frame(
             egui::Frame::NONE
                 .fill(theme::BG_SIDEBAR)
@@ -573,14 +577,15 @@ fn render_skins(
     ui.add_space(10.0);
 
     ui.horizontal_top(|ui| {
-        // Left preview card
+        // Left preview card + actions (always visible without scrolling)
         egui::Frame::NONE
             .fill(theme::BG_PANEL)
             .stroke(Stroke::new(1.0, theme::BORDER))
             .corner_radius(CornerRadius::same(12))
-            .inner_margin(egui::Margin::same(16))
+            .inner_margin(egui::Margin::same(12))
             .show(ui, |ui| {
-                ui.set_min_width(220.0);
+                ui.set_min_width(210.0);
+                ui.set_max_width(220.0);
                 ui.vertical_centered(|ui| {
                     let skin = assets.get_skin(&state.selected_skin_id);
                     ui.label(
@@ -588,11 +593,11 @@ fn render_skins(
                             .strong()
                             .color(theme::ACCENT_CYAN),
                     );
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
                     egui::Frame::NONE
                         .fill(theme::BG_CARD)
                         .corner_radius(CornerRadius::same(10))
-                        .inner_margin(egui::Margin::same(12))
+                        .inner_margin(egui::Margin::same(10))
                         .show(ui, |ui| {
                             draw_skin_preview(
                                 ui,
@@ -604,13 +609,26 @@ fn render_skins(
                                 accessory_textures,
                                 state.preview_anim,
                                 state.preview_time,
-                                136.0,
+                                128.0,
                                 true,
                             );
                         });
                     ui.add_space(6.0);
                     ui.label(RichText::new(&skin.manifest.name).strong());
-                    ui.add_space(10.0);
+                    let acc_color = if state.selected_accessory == AccessoryId::None {
+                        theme::TEXT_MUTED
+                    } else {
+                        theme::ACCENT_CYAN
+                    };
+                    ui.label(
+                        RichText::new(format!(
+                            "Accessory: {}",
+                            state.selected_accessory.display_name()
+                        ))
+                        .size(11.5)
+                        .color(acc_color),
+                    );
+                    ui.add_space(8.0);
                     ui.label(
                         RichText::new("Animation States")
                             .size(11.5)
@@ -632,12 +650,53 @@ fn render_skins(
                             }
                         }
                     });
+                    ui.add_space(10.0);
+                    let apply_btn = egui::Button::new(
+                        RichText::new("Apply Skin")
+                            .strong()
+                            .color(Color32::from_rgb(10, 20, 14)),
+                    )
+                    .fill(theme::ACCENT_GREEN)
+                    .min_size(Vec2::new(184.0, 32.0));
+                    if ui.add(apply_btn).clicked()
+                        && let Some(pid) = state.selected_pet_id
+                    {
+                        actions.push(ManagerAction::ApplySkin {
+                            pet_id: pid,
+                            skin_id: state.selected_skin_id.clone(),
+                            accessory: state.selected_accessory,
+                        });
+                    }
+                    ui.add_space(6.0);
+                    if ui
+                        .add(
+                            egui::Button::new("Edit in Pixel Editor")
+                                .min_size(Vec2::new(184.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        let skin = assets.get_skin(&state.selected_skin_id);
+                        state.editor.load_from_skin(skin);
+                        state.tab = ManagerTab::PixelEditor;
+                    }
+                    ui.add_space(4.0);
+                    if ui
+                        .add(
+                            egui::Button::new("Export to Assets/Custom")
+                                .min_size(Vec2::new(184.0, 26.0)),
+                        )
+                        .clicked()
+                    {
+                        actions.push(ManagerAction::ExportSkinToCustom(
+                            state.selected_skin_id.clone(),
+                        ));
+                    }
                 });
             });
 
         ui.add_space(14.0);
 
-        // Right skins & accessories column
+        // Right column: Target Pet + Species + Accessories (immediately visible) + Skins
         ui.vertical(|ui| {
             // Target pet selector
             if !world.pets.is_empty() {
@@ -669,7 +728,7 @@ fn render_skins(
                             }
                         });
                 });
-                ui.add_space(8.0);
+                ui.add_space(6.0);
             }
 
             ui.label(RichText::new("Species").strong());
@@ -682,8 +741,107 @@ fn render_skins(
                     }
                 }
             });
-            ui.add_space(8.0);
+            ui.add_space(10.0);
 
+            // Prominent Accessories section right above Skins (no scrolling needed)
+            egui::Frame::NONE
+                .fill(theme::BG_PANEL)
+                .stroke(Stroke::new(1.0, theme::BORDER))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Accessories").strong());
+                        ui.label(
+                            RichText::new("Click to equip instantly")
+                                .size(11.0)
+                                .color(theme::TEXT_MUTED),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    egui::Grid::new("accessories_grid")
+                        .num_columns(4)
+                        .spacing(Vec2::new(6.0, 6.0))
+                        .show(ui, |ui| {
+                            for (idx, acc) in AccessoryId::ALL.iter().enumerate() {
+                                let selected = state.selected_accessory == *acc;
+                                let resp = egui::Frame::NONE
+                                    .fill(if selected {
+                                        theme::ACCENT_GREEN_DIM
+                                    } else {
+                                        theme::BG_CARD
+                                    })
+                                    .stroke(Stroke::new(
+                                        if selected { 2.0 } else { 1.0 },
+                                        if selected {
+                                            theme::ACCENT_GREEN
+                                        } else {
+                                            theme::BORDER
+                                        },
+                                    ))
+                                    .corner_radius(CornerRadius::same(8))
+                                    .inner_margin(egui::Margin::symmetric(6, 5))
+                                    .show(ui, |ui| {
+                                        ui.set_min_size(Vec2::new(98.0, 58.0));
+                                        ui.vertical_centered(|ui| {
+                                            let (r, _) = ui.allocate_exact_size(
+                                                Vec2::splat(32.0),
+                                                Sense::hover(),
+                                            );
+                                            if *acc == AccessoryId::None {
+                                                ui.painter().text(
+                                                    r.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    "—",
+                                                    egui::FontId::proportional(18.0),
+                                                    theme::TEXT_MUTED,
+                                                );
+                                            } else if let Some(tex) = accessory_textures.get(acc) {
+                                                ui.painter().image(
+                                                    tex.id(),
+                                                    r,
+                                                    Rect::from_min_max(
+                                                        Pos2::ZERO,
+                                                        Pos2::new(1.0, 1.0),
+                                                    ),
+                                                    Color32::WHITE,
+                                                );
+                                            }
+                                            ui.label(
+                                                RichText::new(acc.display_name()).size(11.0).color(
+                                                    if selected {
+                                                        theme::TEXT_PRIMARY
+                                                    } else {
+                                                        theme::TEXT_MUTED
+                                                    },
+                                                ),
+                                            );
+                                        });
+                                    });
+                                if ui
+                                    .interact(
+                                        resp.response.rect,
+                                        ui.scope_id().with(format!("acc_{acc:?}")),
+                                        Sense::click(),
+                                    )
+                                    .clicked()
+                                {
+                                    state.selected_accessory = *acc;
+                                    if let Some(pid) = state.selected_pet_id {
+                                        actions.push(ManagerAction::SetAccessory {
+                                            pet_id: pid,
+                                            accessory: *acc,
+                                        });
+                                    }
+                                }
+                                if (idx + 1) % 4 == 0 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+
+            ui.add_space(12.0);
             ui.label(RichText::new("Available Skins").strong());
             ui.add_space(6.0);
 
@@ -715,7 +873,7 @@ fn render_skins(
                             .corner_radius(CornerRadius::same(10))
                             .inner_margin(egui::Margin::same(10))
                             .show(ui, |ui| {
-                                ui.set_min_size(Vec2::new(132.0, 106.0));
+                                ui.set_min_size(Vec2::new(132.0, 100.0));
                                 ui.vertical_centered(|ui| {
                                     draw_skin_preview(
                                         ui,
@@ -727,7 +885,7 @@ fn render_skins(
                                         accessory_textures,
                                         AnimationKind::Idle,
                                         0.0,
-                                        56.0,
+                                        52.0,
                                         false,
                                     );
                                     ui.label(RichText::new(&skin.manifest.name).size(11.5));
@@ -756,103 +914,6 @@ fn render_skins(
                         }
                     }
                 });
-
-            ui.add_space(14.0);
-            ui.label(RichText::new("Accessories").strong());
-            ui.add_space(6.0);
-            egui::Grid::new("accessories_grid")
-                .num_columns(4)
-                .spacing(Vec2::new(8.0, 8.0))
-                .show(ui, |ui| {
-                    for (idx, acc) in AccessoryId::ALL.iter().enumerate() {
-                        let selected = state.selected_accessory == *acc;
-                        let resp = egui::Frame::NONE
-                            .fill(if selected {
-                                theme::ACCENT_GREEN_DIM
-                            } else {
-                                theme::BG_CARD
-                            })
-                            .stroke(Stroke::new(
-                                if selected { 2.0 } else { 1.0 },
-                                if selected {
-                                    theme::ACCENT_GREEN
-                                } else {
-                                    theme::BORDER
-                                },
-                            ))
-                            .corner_radius(CornerRadius::same(8))
-                            .inner_margin(egui::Margin::same(6))
-                            .show(ui, |ui| {
-                                ui.set_min_size(Vec2::new(84.0, 74.0));
-                                ui.vertical_centered(|ui| {
-                                    let (r, _) =
-                                        ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
-                                    if *acc == AccessoryId::None {
-                                        ui.painter().text(
-                                            r.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            "—",
-                                            egui::FontId::proportional(20.0),
-                                            theme::TEXT_MUTED,
-                                        );
-                                    } else if let Some(tex) = accessory_textures.get(acc) {
-                                        ui.painter().image(
-                                            tex.id(),
-                                            r,
-                                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                            Color32::WHITE,
-                                        );
-                                    }
-                                    ui.label(RichText::new(acc.display_name()).size(11.0));
-                                });
-                            });
-                        if ui
-                            .interact(
-                                resp.response.rect,
-                                ui.scope_id().with(format!("acc_{acc:?}")),
-                                Sense::click(),
-                            )
-                            .clicked()
-                        {
-                            state.selected_accessory = *acc;
-                        }
-                        if (idx + 1) % 4 == 0 {
-                            ui.end_row();
-                        }
-                    }
-                });
-
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                let apply_btn = egui::Button::new(
-                    RichText::new("Apply Skin & Accessory")
-                        .strong()
-                        .color(Color32::from_rgb(10, 20, 14)),
-                )
-                .fill(theme::ACCENT_GREEN)
-                .min_size(Vec2::new(165.0, 34.0));
-                if ui.add(apply_btn).clicked()
-                    && let Some(pid) = state.selected_pet_id
-                {
-                    actions.push(ManagerAction::ApplySkin {
-                        pet_id: pid,
-                        skin_id: state.selected_skin_id.clone(),
-                        accessory: state.selected_accessory,
-                    });
-                }
-
-                if ui.button("Edit in Pixel Editor").clicked() {
-                    let skin = assets.get_skin(&state.selected_skin_id);
-                    state.editor.load_from_skin(skin);
-                    state.tab = ManagerTab::PixelEditor;
-                }
-
-                if ui.button("Export to Assets/Custom").clicked() {
-                    actions.push(ManagerAction::ExportSkinToCustom(
-                        state.selected_skin_id.clone(),
-                    ));
-                }
-            });
         });
     });
 }

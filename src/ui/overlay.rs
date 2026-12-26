@@ -16,6 +16,7 @@ pub enum OverlayAction {
     Sleep(PetId),
     Play(PetId),
     PickUp(PetId),
+    SetAccessory(PetId, AccessoryId),
     ToggleAlwaysOnTop,
     HidePets,
     Remove(PetId),
@@ -33,6 +34,8 @@ pub struct OverlayInteraction {
     pub context_menu_pet: Option<PetId>,
     pub context_menu_pos: Option<Pos2>,
     pub context_menu_rect: Option<RectF>,
+    pub accessory_submenu_open: bool,
+    pub context_submenu_rect: Option<RectF>,
     hover_pet_cooldown: f32,
 }
 
@@ -194,10 +197,15 @@ pub fn render_overlay(
             if primary_pressed && let Some(pos) = pointer_pos {
                 let in_menu = interaction
                     .context_menu_rect
-                    .is_some_and(|r| r.contains(pos.x, pos.y));
+                    .is_some_and(|r| r.contains(pos.x, pos.y))
+                    || interaction
+                        .context_submenu_rect
+                        .is_some_and(|r| r.contains(pos.x, pos.y));
                 if !in_menu {
                     interaction.context_menu_pet = None;
                     interaction.context_menu_pos = None;
+                    interaction.accessory_submenu_open = false;
+                    interaction.context_submenu_rect = None;
                     if let Some(pid) = world.pick_pet_at(pos.x, pos.y) {
                         interaction.dragging_pet = Some(pid);
                         interaction.drag_start_pos = Some(pos);
@@ -209,6 +217,8 @@ pub fn render_overlay(
             }
 
             if secondary_pressed && let Some(pos) = pointer_pos {
+                interaction.accessory_submenu_open = false;
+                interaction.context_submenu_rect = None;
                 if let Some(pid) = world.pick_pet_at(pos.x, pos.y) {
                     interaction.context_menu_pet = Some(pid);
                     interaction.context_menu_pos = Some(pos);
@@ -295,12 +305,15 @@ pub fn render_overlay(
                 let Some(pet) = world.get_pet(pid) else {
                     interaction.context_menu_pet = None;
                     interaction.context_menu_rect = None;
+                    interaction.accessory_submenu_open = false;
+                    interaction.context_submenu_rect = None;
                     return;
                 };
                 let pet_name = pet.name.clone();
                 let food_label = pet.species.food_label();
-                let menu_w = 186.0;
-                let menu_h = 316.0;
+                let current_accessory = pet.accessory;
+                let menu_w = 196.0;
+                let menu_h = 352.0;
                 let clamped_x = anchor.x.clamp(
                     screen.left() + 8.0,
                     (screen.right() - menu_w - 8.0).max(screen.left() + 8.0),
@@ -318,6 +331,7 @@ pub fn render_overlay(
                     h: menu_rect.height(),
                 });
 
+                let mut acc_row_y = menu_pos.y + 120.0;
                 let area_resp = egui::Area::new(egui::Id::unique("pawsel_pet_context_menu"))
                     .fixed_pos(menu_pos)
                     .order(egui::Order::Foreground)
@@ -336,25 +350,14 @@ pub fn render_overlay(
                                 );
                                 ui.separator();
 
-                                let top_label = if always_on_top {
-                                    "Always on Top: ON"
-                                } else {
-                                    "Always on Top: OFF"
-                                };
-                                let entries: Vec<(String, OverlayAction)> = vec![
+                                let top_entries: Vec<(String, OverlayAction)> = vec![
                                     ("Pet".to_string(), OverlayAction::Pet(pid)),
                                     (format!("Feed ({food_label})"), OverlayAction::Feed(pid)),
                                     ("Sleep".to_string(), OverlayAction::Sleep(pid)),
                                     ("Pick Up / Toss".to_string(), OverlayAction::PickUp(pid)),
                                     ("Play".to_string(), OverlayAction::Play(pid)),
-                                    (top_label.to_string(), OverlayAction::ToggleAlwaysOnTop),
-                                    ("Hide Pet".to_string(), OverlayAction::HidePets),
-                                    ("Settings".to_string(), OverlayAction::OpenSettings),
-                                    ("Remove Pet".to_string(), OverlayAction::Remove(pid)),
-                                    ("Quit Pawsel".to_string(), OverlayAction::Quit),
                                 ];
-
-                                for (label, act) in entries {
+                                for (label, act) in top_entries {
                                     let btn = egui::Button::new(
                                         egui::RichText::new(label).color(theme::TEXT_PRIMARY),
                                     )
@@ -366,6 +369,61 @@ pub fn render_overlay(
                                         interaction.context_menu_pet = None;
                                         interaction.context_menu_pos = None;
                                         interaction.context_menu_rect = None;
+                                        interaction.accessory_submenu_open = false;
+                                        interaction.context_submenu_rect = None;
+                                    }
+                                }
+
+                                // Accessory submenu trigger row
+                                let acc_label =
+                                    format!("Accessory ({}) >", current_accessory.display_name());
+                                let acc_fill = if interaction.accessory_submenu_open {
+                                    theme::ACCENT_GREEN_DIM
+                                } else {
+                                    Color32::TRANSPARENT
+                                };
+                                let acc_btn = egui::Button::new(
+                                    egui::RichText::new(acc_label).color(theme::ACCENT_CYAN),
+                                )
+                                .fill(acc_fill)
+                                .stroke(Stroke::NONE)
+                                .min_size(Vec2::new(menu_w - 22.0, 24.0));
+                                let acc_btn_resp = ui.add(acc_btn);
+                                acc_row_y = acc_btn_resp.rect.min.y;
+                                if acc_btn_resp.clicked() {
+                                    interaction.accessory_submenu_open =
+                                        !interaction.accessory_submenu_open;
+                                } else if acc_btn_resp.hovered() {
+                                    interaction.accessory_submenu_open = true;
+                                }
+
+                                let top_label = if always_on_top {
+                                    "Always on Top: ON"
+                                } else {
+                                    "Always on Top: OFF"
+                                };
+                                let bottom_entries: Vec<(String, OverlayAction)> = vec![
+                                    (top_label.to_string(), OverlayAction::ToggleAlwaysOnTop),
+                                    ("Hide Pet".to_string(), OverlayAction::HidePets),
+                                    ("Settings".to_string(), OverlayAction::OpenSettings),
+                                    ("Remove Pet".to_string(), OverlayAction::Remove(pid)),
+                                    ("Quit Pawsel".to_string(), OverlayAction::Quit),
+                                ];
+
+                                for (label, act) in bottom_entries {
+                                    let btn = egui::Button::new(
+                                        egui::RichText::new(label).color(theme::TEXT_PRIMARY),
+                                    )
+                                    .fill(Color32::TRANSPARENT)
+                                    .stroke(Stroke::NONE)
+                                    .min_size(Vec2::new(menu_w - 22.0, 24.0));
+                                    if ui.add(btn).clicked() {
+                                        actions.push(act);
+                                        interaction.context_menu_pet = None;
+                                        interaction.context_menu_pos = None;
+                                        interaction.context_menu_rect = None;
+                                        interaction.accessory_submenu_open = false;
+                                        interaction.context_submenu_rect = None;
                                     }
                                 }
                             });
@@ -377,8 +435,121 @@ pub fn render_overlay(
                     w: actual_rect.width(),
                     h: actual_rect.height(),
                 });
+
+                if interaction.accessory_submenu_open {
+                    let sub_w = 172.0;
+                    let sub_h = 224.0;
+                    let sub_x = if actual_rect.max.x + sub_w + 8.0 <= screen.right() {
+                        actual_rect.max.x - 2.0
+                    } else {
+                        (actual_rect.min.x - sub_w + 2.0).max(screen.left() + 8.0)
+                    };
+                    let sub_y = acc_row_y.clamp(
+                        screen.top() + 8.0,
+                        (screen.bottom() - sub_h - 8.0).max(screen.top() + 8.0),
+                    );
+                    let sub_pos = Pos2::new(sub_x, sub_y);
+                    let sub_area_resp =
+                        egui::Area::new(egui::Id::unique("pawsel_pet_accessory_submenu"))
+                            .fixed_pos(sub_pos)
+                            .order(egui::Order::Foreground)
+                            .show(&ctx, |ui| {
+                                egui::Frame::NONE
+                                    .fill(Color32::from_rgba_unmultiplied(20, 26, 38, 250))
+                                    .stroke(Stroke::new(1.5, theme::ACCENT_CYAN))
+                                    .corner_radius(CornerRadius::same(10))
+                                    .inner_margin(egui::Margin::same(6))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(sub_w - 14.0);
+                                        ui.set_max_width(sub_w - 14.0);
+                                        for acc in AccessoryId::ALL {
+                                            let active = current_accessory == acc;
+                                            let fill = if active {
+                                                theme::ACCENT_GREEN_DIM
+                                            } else {
+                                                Color32::TRANSPARENT
+                                            };
+                                            let row_resp = egui::Frame::NONE
+                                                .fill(fill)
+                                                .corner_radius(CornerRadius::same(6))
+                                                .inner_margin(egui::Margin::symmetric(6, 3))
+                                                .show(ui, |ui| {
+                                                    ui.set_width(sub_w - 26.0);
+                                                    ui.set_min_height(22.0);
+                                                    ui.horizontal(|ui| {
+                                                        let (ir, _) = ui.allocate_exact_size(
+                                                            Vec2::splat(18.0),
+                                                            egui::Sense::hover(),
+                                                        );
+                                                        if acc == AccessoryId::None {
+                                                            ui.painter().text(
+                                                                ir.center(),
+                                                                Align2::CENTER_CENTER,
+                                                                "—",
+                                                                FontId::proportional(14.0),
+                                                                theme::TEXT_MUTED,
+                                                            );
+                                                        } else if let Some(tex) =
+                                                            accessory_textures.get(&acc)
+                                                        {
+                                                            ui.painter().image(
+                                                                tex.id(),
+                                                                ir,
+                                                                Rect::from_min_max(
+                                                                    Pos2::ZERO,
+                                                                    Pos2::new(1.0, 1.0),
+                                                                ),
+                                                                Color32::WHITE,
+                                                            );
+                                                        }
+                                                        let txt_col = if active {
+                                                            theme::ACCENT_GREEN
+                                                        } else {
+                                                            theme::TEXT_PRIMARY
+                                                        };
+                                                        let suffix = if active { " *" } else { "" };
+                                                        ui.label(
+                                                            egui::RichText::new(format!(
+                                                                "{}{suffix}",
+                                                                acc.display_name()
+                                                            ))
+                                                            .size(12.0)
+                                                            .color(txt_col),
+                                                        );
+                                                    });
+                                                });
+                                            if ui
+                                                .interact(
+                                                    row_resp.response.rect,
+                                                    ui.scope_id().with(format!("ctx_acc_{acc:?}")),
+                                                    egui::Sense::click(),
+                                                )
+                                                .clicked()
+                                            {
+                                                actions.push(OverlayAction::SetAccessory(pid, acc));
+                                                interaction.context_menu_pet = None;
+                                                interaction.context_menu_pos = None;
+                                                interaction.context_menu_rect = None;
+                                                interaction.accessory_submenu_open = false;
+                                                interaction.context_submenu_rect = None;
+                                            }
+                                        }
+                                    });
+                            });
+                    let sr = sub_area_resp.response.rect;
+                    interaction.context_submenu_rect = Some(RectF {
+                        x: sr.min.x,
+                        y: sr.min.y,
+                        w: sr.width(),
+                        h: sr.height(),
+                    });
+                } else {
+                    interaction.context_submenu_rect = None;
+                }
             } else {
                 interaction.context_menu_rect = None;
+                interaction.accessory_submenu_open = false;
+                interaction.context_submenu_rect = None;
             }
         });
 

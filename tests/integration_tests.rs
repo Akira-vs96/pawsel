@@ -778,5 +778,31 @@ fn all_six_species_24_frames_and_jump_phases() {
         "Baked FX skin must not spawn duplicate Zzz particles"
     );
 
+    // Verify all 6 species' Walk frames are genuinely distinct and accessory anchors stay in bounds
+    for sp in SpeciesId::BUILTIN {
+        let skin = mgr.get_skin_exact(sp.default_skin_id()).unwrap();
+        let w0 = skin.extract_frame(AnimationKind::Walk, 0);
+        let w1 = skin.extract_frame(AnimationKind::Walk, 1);
+        let w2 = skin.extract_frame(AnimationKind::Walk, 2);
+        let w3 = skin.extract_frame(AnimationKind::Walk, 3);
+        assert_ne!(w0.as_raw(), w1.as_raw(), "{sp:?} Walk 0 vs 1 must differ");
+        assert_ne!(w1.as_raw(), w2.as_raw(), "{sp:?} Walk 1 vs 2 must differ");
+        assert_ne!(w2.as_raw(), w3.as_raw(), "{sp:?} Walk 2 vs 3 must differ");
+        for anim in anims {
+            for acc in AccessoryId::ALL {
+                if acc == AccessoryId::None {
+                    continue;
+                }
+                let a = pawsel::assets::accessory_anchor_for_skin(&sp, acc, anim, true);
+                assert!(
+                    (0.1..=0.9).contains(&a.rel_x)
+                        && (0.05..=0.95).contains(&a.rel_y)
+                        && (0.15..=0.8).contains(&a.rel_size),
+                    "Out-of-bounds anchor for {sp:?} {anim:?} {acc:?}: {a:?}"
+                );
+            }
+        }
+    }
+
     let _ = fs::remove_dir_all(&dir);
 }
