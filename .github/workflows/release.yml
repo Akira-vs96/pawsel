@@ -74,6 +74,20 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build release binary
         run: cargo build --release --locked
+      - name: Verify static CRT (no VCRUNTIME140.dll)
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $dumpbin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Filter dumpbin.exe -Recurse |
+            Where-Object { $_.FullName -match 'Hostx64\\x64\\dumpbin\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $dumpbin) { throw "dumpbin.exe not found" }
+          $deps = & $dumpbin /dependents target/release/pawsel.exe
+          $deps | Write-Host
+          if ($deps -match '(?i)(vcruntime140|msvcp140|concrt140|vccorlib140)') {
+            throw "Dynamic MSVC CRT dependency detected in pawsel.exe!"
+          }
       - name: Package portable exe and zip
         shell: pwsh
         run: |
@@ -88,8 +102,19 @@ jobs:
         run: |
           choco install wixtoolset -y --no-progress
           $env:Path += ";C:\Program Files (x86)\WiX Toolset v3.11\bin;C:\Program Files (x86)\WiX Toolset v3.14\bin"
+          Push-Location $env:TEMP
           cargo install cargo-wix --locked
-          cargo wix --no-build --nocapture -o dist/pawsel-windows-x86_64.msi
+          Pop-Location
+          $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          $msiVersion = $cargoVersion
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)$') {
+            $tagVersion = $Matches[1]
+            if ($tagVersion -ne $cargoVersion) {
+              throw "Release tag version ($tagVersion) does not match Cargo.toml version ($cargoVersion)"
+            }
+            $msiVersion = $tagVersion
+          }
+          cargo wix --no-build --nocapture --install-version $msiVersion -o dist/pawsel-windows-x86_64.msi
       - uses: actions/upload-artifact@v4
         with:
           name: windows-artifacts
