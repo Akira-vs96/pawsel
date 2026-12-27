@@ -1,6 +1,19 @@
 use crate::config::PhysicsConfig;
 
-use super::{Facing, Pet, PetState, VirtualBounds};
+use super::{Facing, Pet, PetState, SpeciesId, VirtualBounds};
+
+fn pet_ignores_gravity(pet: &Pet) -> bool {
+    pet.state == PetState::Dragged
+        || pet.species.is_flying_only()
+        || pet.state == PetState::Fly
+        || pet.state == PetState::GrabCursor
+        || pet.wall_climb_side.is_some()
+        || (pet.state == PetState::ChaseCursor
+            && (pet.species.can_fly()
+                || (pet.species == SpeciesId::Duck && pet.chase_reach_active)))
+        || (pet.state == PetState::UseLitter && pet.species.can_fly())
+        || (pet.state == PetState::Sleep && pet.species.can_fly() && pet.sleep_at_home)
+}
 
 pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics: &PhysicsConfig) {
     let dt = if dt.is_finite() {
@@ -24,9 +37,10 @@ pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics:
 
     let size = pet.pixel_size(physics.scale);
     let floor_y = (bounds.floor_y - size).max(bounds.y);
+    let no_gravity = pet_ignores_gravity(pet);
 
     if pet.state != PetState::Dragged {
-        if !pet.on_ground {
+        if !no_gravity && !pet.on_ground {
             pet.vy += physics.gravity * dt;
             pet.vy = pet.vy.clamp(-1400.0, 1800.0);
         }
@@ -42,7 +56,7 @@ pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics:
             if matches!(pet.state, PetState::Walk | PetState::Play | PetState::Jump) {
                 pet.facing = Facing::Right;
                 pet.vx = pet.vx.abs();
-            } else {
+            } else if !no_gravity {
                 pet.vx = pet.vx.abs() * 0.4;
             }
         } else if pet.x >= max_x {
@@ -50,27 +64,31 @@ pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics:
             if matches!(pet.state, PetState::Walk | PetState::Play | PetState::Jump) {
                 pet.facing = Facing::Left;
                 pet.vx = -pet.vx.abs();
-            } else {
+            } else if !no_gravity {
                 pet.vx = -pet.vx.abs() * 0.4;
             }
         }
 
-        // Floor landing & soft bounce
-        if pet.y >= floor_y {
-            pet.y = floor_y;
-            if pet.vy > 220.0 {
-                pet.vy = -pet.vy * 0.28;
-                pet.vx *= 0.72;
-                pet.squash = 0.76;
-                pet.on_ground = false;
-            } else {
-                if !pet.on_ground {
-                    pet.squash = 0.84;
+        // Floor landing & soft bounce (flying-only Bee stays airborne unless resting)
+        if !no_gravity {
+            if pet.y >= floor_y {
+                pet.y = floor_y;
+                if pet.vy > 220.0 {
+                    pet.vy = -pet.vy * 0.28;
+                    pet.vx *= 0.72;
+                    pet.squash = 0.76;
+                    pet.on_ground = false;
+                } else {
+                    if !pet.on_ground {
+                        pet.squash = 0.84;
+                    }
+                    pet.vy = 0.0;
+                    pet.on_ground = true;
                 }
-                pet.vy = 0.0;
-                pet.on_ground = true;
+            } else if pet.y < floor_y - 0.5 {
+                pet.on_ground = false;
             }
-        } else if pet.y < floor_y - 0.5 {
+        } else if pet.species.is_flying_only() {
             pet.on_ground = false;
         }
     }

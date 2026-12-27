@@ -30,7 +30,12 @@ ARTIFACT_DIR = Path(
     )
 )
 
-SPECIES = ["bunny", "cat", "dog", "fox", "frog", "duck"]
+SPECIES = ["bunny", "cat", "dog", "fox", "frog", "duck", "parrot", "bee"]
+ALL_SPECIES_SLUGS = ["bunny", "cat", "dog", "red_fox", "frog", "duck", "parrot", "bee"]
+CENTERED_ROWS: dict[str, set[int]] = {
+    "parrot": {2},  # Fly row centered
+    "bee": {0, 1, 2, 3, 5},  # All flying/hovering rows centered; row 4 (Sleep) bottom-aligned
+}
 EXTRA_SHEETS = ["cat_tortoiseshell"]
 ROWS = ["idle", "walk", "jump", "eat", "sleep", "pet"]
 COLS = 4
@@ -166,9 +171,11 @@ def slice_species(species: str) -> Image.Image:
 
     scale = min((FRAME_SIZE - 2 * PAD) / max_w, (FRAME_SIZE - BOTTOM_PAD - PAD) / max_h)
     packed = Image.new("RGBA", (COLS * FRAME_SIZE, len(ROWS) * FRAME_SIZE), (0, 0, 0, 0))
+    centered_rows = CENTERED_ROWS.get(species, set())
 
     floor_ys = set()
     for r, row_name in enumerate(ROWS):
+        is_centered = r in centered_rows
         for c in range(COLS):
             crop, body_cx = cells[r][c]
             nw = max(1, round(crop.width * scale))
@@ -177,13 +184,17 @@ def slice_species(species: str) -> Image.Image:
             canvas = Image.new("RGBA", (FRAME_SIZE, FRAME_SIZE), (0, 0, 0, 0))
             ox = round(FRAME_SIZE * 0.5 - body_cx * scale)
             ox = max(PAD, min(FRAME_SIZE - PAD - nw, ox))
-            oy = FRAME_SIZE - BOTTOM_PAD - nh
-            bbox = resized.getbbox()
-            if bbox is not None and bbox[3] < nh:
-                oy += nh - bbox[3]
-            oy = max(0, oy)
-            if bbox is not None and oy + bbox[3] > FRAME_SIZE - BOTTOM_PAD:
-                oy = max(0, FRAME_SIZE - BOTTOM_PAD - bbox[3])
+            if is_centered:
+                oy = round((FRAME_SIZE - nh) * 0.5)
+                oy = max(PAD, min(FRAME_SIZE - PAD - nh, oy))
+            else:
+                oy = FRAME_SIZE - BOTTOM_PAD - nh
+                bbox = resized.getbbox()
+                if bbox is not None and bbox[3] < nh:
+                    oy += nh - bbox[3]
+                oy = max(0, oy)
+                if bbox is not None and oy + bbox[3] > FRAME_SIZE - BOTTOM_PAD:
+                    oy = max(0, FRAME_SIZE - BOTTOM_PAD - bbox[3])
             canvas.paste(resized, (ox, oy), resized)
             canvas.save(out_dir / f"{row_name}_{c}.png")
             packed.paste(canvas, (c * FRAME_SIZE, r * FRAME_SIZE), canvas)
@@ -192,10 +203,185 @@ def slice_species(species: str) -> Image.Image:
     dest = SPRITES_DIR / f"{species}_sheet.png"
     packed.save(dest)
     print(
-        f"[{species:5s}] y_splits={y_splits} x_splits={x_splits} max={max_w}x{max_h} scale={scale:.4f} "
+        f"[{species:6s}] y_splits={y_splits} x_splits={x_splits} max={max_w}x{max_h} scale={scale:.4f} "
         f"floor_ys={sorted(floor_ys)} -> {dest.relative_to(ROOT)}"
     )
     return packed
+
+
+def connected_components_8(mask: np.ndarray) -> list[tuple[int, int, int, int, int, list[tuple[int, int]]]]:
+    """Return 8-connected components sorted by area descending: (area, x0, y0, x1, y1, pts)."""
+    h, w = mask.shape
+    vis = np.zeros((h, w), dtype=bool)
+    comps = []
+    for y in range(h):
+        for x in range(w):
+            if mask[y, x] and not vis[y, x]:
+                q: deque[tuple[int, int]] = deque([(x, y)])
+                vis[y, x] = True
+                pts = []
+                x0 = x1 = x
+                y0 = y1 = y
+                while q:
+                    cx, cy = q.popleft()
+                    pts.append((cx, cy))
+                    if cx < x0:
+                        x0 = cx
+                    elif cx > x1:
+                        x1 = cx
+                    if cy < y0:
+                        y0 = cy
+                    elif cy > y1:
+                        y1 = cy
+                    for ny in range(max(0, cy - 1), min(h, cy + 2)):
+                        for nx in range(max(0, cx - 1), min(w, cx + 2)):
+                            if mask[ny, nx] and not vis[ny, nx]:
+                                vis[ny, nx] = True
+                                q.append((nx, ny))
+                comps.append((len(pts), x0, y0, x1, y1, pts))
+    comps.sort(key=lambda t: t[0], reverse=True)
+    return comps
+
+
+def place_in_frame(sub_arr: np.ndarray, align: str = "bottom") -> Image.Image:
+    """Tight-crop sub_arr, scale nearest-neighbor to fit 64x64 with PAD=2, and align."""
+    ys, xs = np.where(sub_arr[:, :, 3] > 0)
+    if len(xs) == 0:
+        raise RuntimeError("Empty sub-image in place_in_frame")
+    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    crop = Image.fromarray(sub_arr[y0:y1, x0:x1], mode="RGBA")
+    max_inner = FRAME_SIZE - 2 * PAD
+    scale = min(max_inner / crop.width, max_inner / crop.height)
+    nw = max(1, round(crop.width * scale))
+    nh = max(1, round(crop.height * scale))
+    resized = crop.resize((nw, nh), Image.Resampling.NEAREST)
+    canvas = Image.new("RGBA", (FRAME_SIZE, FRAME_SIZE), (0, 0, 0, 0))
+    ox = round((FRAME_SIZE - nw) * 0.5)
+    ox = max(PAD, min(FRAME_SIZE - PAD - nw, ox))
+    if align == "center":
+        oy = round((FRAME_SIZE - nh) * 0.5)
+    elif align == "top":
+        oy = PAD
+    else:
+        oy = FRAME_SIZE - BOTTOM_PAD - nh
+    oy = max(PAD, min(FRAME_SIZE - PAD - nh, oy))
+    canvas.paste(resized, (ox, oy), resized)
+    return canvas
+
+
+def slice_props_and_interactions() -> None:
+    props_dir = SPRITES_DIR / "props"
+    inter_dir = SPRITES_DIR / "interactions"
+    props_dir.mkdir(parents=True, exist_ok=True)
+    inter_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. litter_boxes_sheet.png (2x4)
+    litter_raw = clean_alpha_and_bg(np.array(Image.open(RAW_DIR / "litter_boxes_sheet.png").convert("RGBA")))
+    lm = litter_raw[:, :, 3] > 0
+    ly = split_by_widest_gaps(np.any(lm, axis=1), 2)
+    lx = split_by_widest_gaps(np.any(lm, axis=0), 4)
+    litter_imgs: list[Image.Image] = []
+    for idx, slug in enumerate(ALL_SPECIES_SLUGS):
+        r, c = idx // 4, idx % 4
+        sub = litter_raw[ly[r]:ly[r + 1], lx[c]:lx[c + 1]].copy()
+        if slug == "bee":
+            # Strip tiny disconnected decorative bee in upper-right while preserving hive & honey drip
+            comps = connected_components_8(sub[:, :, 3] > 0)
+            for area, x0, y0, x1, y1, pts in comps[1:]:
+                if x0 > 430 and y0 < 330 and area < 5000:
+                    for px, py in pts:
+                        sub[py, px] = (0, 0, 0, 0)
+        align = "top" if slug == "bee" else "bottom"
+        canvas = place_in_frame(sub, align=align)
+        canvas.save(props_dir / f"litter_{slug}.png")
+        litter_imgs.append(canvas)
+        print(f"[litter] {slug:7s} align={align:6s} bbox={canvas.getbbox()}")
+
+    # 2. cursor_grab_sheet.png (2x4)
+    grab_raw = clean_alpha_and_bg(np.array(Image.open(RAW_DIR / "cursor_grab_sheet.png").convert("RGBA")))
+    gm = grab_raw[:, :, 3] > 0
+    gy = split_by_widest_gaps(np.any(gm, axis=1), 2)
+    gx = split_by_widest_gaps(np.any(gm, axis=0), 4)
+    grab_imgs: list[Image.Image] = []
+    for idx, slug in enumerate(ALL_SPECIES_SLUGS):
+        r, c = idx // 4, idx % 4
+        sub = grab_raw[gy[r]:gy[r + 1], gx[c]:gx[c + 1]].copy()
+        align = "center" if slug in ("parrot", "bee") else "bottom"
+        canvas = place_in_frame(sub, align=align)
+        canvas.save(inter_dir / f"grab_{slug}.png")
+        grab_imgs.append(canvas)
+        print(f"[grab  ] {slug:7s} align={align:6s} bbox={canvas.getbbox()}")
+
+    # 3. pet_interactions_sheet.png (2x8): row 0 = chase, row 1 = litter_use
+    int_raw = clean_alpha_and_bg(np.array(Image.open(RAW_DIR / "pet_interactions_sheet.png").convert("RGBA")))
+    imask = int_raw[:, :, 3] > 0
+    iy = split_by_widest_gaps(np.any(imask, axis=1), 2)
+    ix = split_by_widest_gaps(np.any(imask, axis=0), 8)
+    chase_imgs: list[Image.Image] = []
+    use_imgs: list[Image.Image] = []
+    for c, slug in enumerate(ALL_SPECIES_SLUGS):
+        # Row 0: chase pose — strip disconnected floating white cursor component
+        sub_chase = int_raw[iy[0]:iy[1], ix[c]:ix[c + 1]].copy()
+        comps = connected_components_8(sub_chase[:, :, 3] > 0)
+        removed = 0
+        for area, x0, y0, x1, y1, pts in comps[1:]:
+            if 1200 <= area <= 2600 and x0 < sub_chase.shape[1] * 0.45:
+                for px, py in pts:
+                    sub_chase[py, px] = (0, 0, 0, 0)
+                removed += area
+            elif area <= 5:
+                for px, py in pts:
+                    sub_chase[py, px] = (0, 0, 0, 0)
+        chase_align = "bottom" if slug == "dog" else "center"
+        c_canvas = place_in_frame(sub_chase, align=chase_align)
+        c_canvas.save(inter_dir / f"chase_{slug}.png")
+        chase_imgs.append(c_canvas)
+        print(f"[chase ] {slug:7s} align={chase_align:6s} stripped_cursor_px={removed} bbox={c_canvas.getbbox()}")
+
+        # Row 1: litter_use scene
+        sub_use = int_raw[iy[1]:iy[2], ix[c]:ix[c + 1]].copy()
+        use_align = "top" if slug == "bee" else ("center" if slug == "parrot" else "bottom")
+        u_canvas = place_in_frame(sub_use, align=use_align)
+        u_canvas.save(inter_dir / f"litter_use_{slug}.png")
+        use_imgs.append(u_canvas)
+        print(f"[use   ] {slug:7s} align={use_align:6s} bbox={u_canvas.getbbox()}")
+
+    # Combined QA contact sheet (4 rows x 8 cols: litter, grab, chase, litter_use)
+    zoom = 2
+    tile = FRAME_SIZE * zoom
+    pad = 6
+    label_w = 68
+    rows_data = [
+        ("LITTER", litter_imgs),
+        ("GRAB", grab_imgs),
+        ("CHASE", chase_imgs),
+        ("USE", use_imgs),
+    ]
+    prev = Image.new(
+        "RGBA",
+        (label_w + 8 * (tile + pad) + pad, len(rows_data) * (tile + pad) + pad + 20),
+        (24, 28, 38, 255),
+    )
+    draw = ImageDraw.Draw(prev)
+    for c, slug in enumerate(ALL_SPECIES_SLUGS):
+        draw.text((label_w + pad + c * (tile + pad) + 8, 4), slug.upper(), fill=(56, 189, 248, 255))
+    for r, (label, imgs) in enumerate(rows_data):
+        ty = 20 + pad + r * (tile + pad)
+        draw.text((8, ty + tile // 2 - 6), label, fill=(241, 245, 249, 255))
+        for c, im in enumerate(imgs):
+            tx = label_w + pad + c * (tile + pad)
+            for gy in range(0, FRAME_SIZE, 8):
+                for gx in range(0, FRAME_SIZE, 8):
+                    col = (46, 52, 66, 255) if ((gx // 8 + gy // 8) % 2 == 0) else (36, 42, 54, 255)
+                    draw.rectangle(
+                        [tx + gx * zoom, ty + gy * zoom, tx + (gx + 8) * zoom - 1, ty + (gy + 8) * zoom - 1],
+                        fill=col,
+                    )
+            prev.alpha_composite(im.resize((tile, tile), Image.Resampling.NEAREST), (tx, ty))
+    out_path = ARTIFACT_DIR / "preview_props_and_interactions.png"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    prev.save(out_path)
+    print(f"[preview] saved {out_path}")
 
 
 def recolor_bunny_sheet(
@@ -317,8 +503,9 @@ def main() -> None:
                 rec_prev.alpha_composite(cell.resize((tile, tile), Image.Resampling.NEAREST), (tx, ty))
         rdraw.text((12 + vi * (4 * tile + 8), 4), label, fill=(56, 189, 248, 255))
 
+    slice_props_and_interactions()
     rec_prev.save(ARTIFACT_DIR / "preview_bunny_recolors.png")
-    print("All 6 species + 3 bunny recolors sliced and previewed.")
+    print("All 8 species + 3 bunny recolors + props/interactions sliced and previewed.")
 
 
 if __name__ == "__main__":

@@ -537,6 +537,52 @@ fn duck_specs() -> Vec<SkinSpec> {
     ]
 }
 
+fn parrot_specs() -> Vec<SkinSpec> {
+    vec![SkinSpec {
+        id: "emerald_parrot",
+        name: "Emerald Parrot",
+        species: SpeciesId::Parrot,
+        palette: Palette {
+            outline: c(28, 48, 32),
+            body: c(116, 202, 76),
+            shade: c(74, 152, 54),
+            highlight: c(168, 232, 118),
+            belly: c(242, 212, 92),
+            inner_ear: c(232, 76, 68),
+            eye: c(26, 28, 38),
+            blush: BLUSH_PINK,
+            nose: c(242, 134, 62),
+            food_main: c(186, 132, 76),
+            food_accent: c(242, 212, 134),
+            extra: c(232, 76, 68),
+        },
+        outfit: OutfitKind::None,
+    }]
+}
+
+fn bee_specs() -> Vec<SkinSpec> {
+    vec![SkinSpec {
+        id: "honey_bee",
+        name: "Honey Bee",
+        species: SpeciesId::Bee,
+        palette: Palette {
+            outline: c(42, 30, 22),
+            body: c(252, 204, 68),
+            shade: c(218, 152, 38),
+            highlight: c(255, 234, 138),
+            belly: c(255, 224, 108),
+            inner_ear: c(196, 232, 248),
+            eye: c(26, 22, 24),
+            blush: BLUSH_PINK,
+            nose: c(48, 36, 28),
+            food_main: c(244, 118, 158),
+            food_accent: c(78, 184, 88),
+            extra: c(52, 42, 38),
+        },
+        outfit: OutfitKind::None,
+    }]
+}
+
 fn all_specs() -> Vec<SkinSpec> {
     let mut specs = Vec::new();
     specs.extend(bunny_specs());
@@ -545,6 +591,8 @@ fn all_specs() -> Vec<SkinSpec> {
     specs.extend(fox_specs());
     specs.extend(frog_specs());
     specs.extend(duck_specs());
+    specs.extend(parrot_specs());
+    specs.extend(bee_specs());
     specs
 }
 
@@ -1026,6 +1074,22 @@ fn draw_ears(img: &mut RgbaImage, spec: &SkinSpec, bob: i32, frame: u32) {
             set_px(img, 15, 7 + bob, p.highlight);
             set_px(img, 16, 8 + bob, p.highlight);
         }
+        SpeciesId::Parrot => {
+            // Colorful crest feathers + folded wing accent
+            set_px(img, 14, 8 + bob, p.highlight);
+            set_px(img, 15, 7 + bob, p.inner_ear);
+            set_px(img, 16, 8 + bob, p.highlight);
+            fill_ellipse(img, 20, 19 + bob, 3, 2, p.extra);
+        }
+        SpeciesId::Bee => {
+            // Cute antennae + translucent wings
+            set_px(img, 12, 8 + bob, p.outline);
+            set_px(img, 11, 7 + bob, p.outline);
+            set_px(img, 18, 8 + bob, p.outline);
+            set_px(img, 19, 7 + bob, p.outline);
+            fill_ellipse(img, 11, 16 + bob - wiggle, 3, 2, p.inner_ear);
+            fill_ellipse(img, 21, 16 + bob + wiggle, 3, 2, p.inner_ear);
+        }
     }
 }
 
@@ -1046,6 +1110,15 @@ fn draw_tail(img: &mut RgbaImage, spec: &SkinSpec, bob: i32, stride: i32) {
         SpeciesId::RedFox => {
             fill_ellipse(img, 24, 21 + bob, 4, 3, p.body);
             fill_ellipse(img, 26, 20 + bob, 2, 2, p.belly);
+        }
+        SpeciesId::Parrot => {
+            fill_rect(img, 22, 20 + bob, 4, 2, p.shade);
+            set_px(img, 25, 21 + bob, p.inner_ear);
+        }
+        SpeciesId::Bee => {
+            fill_rect(img, 14, 19 + bob, 8, 2, p.extra);
+            fill_rect(img, 15, 22 + bob, 7, 1, p.extra);
+            set_px(img, 24, 20 + bob, p.outline);
         }
         SpeciesId::Frog | SpeciesId::Duck => {}
     }
@@ -1116,6 +1189,17 @@ fn draw_food(img: &mut RgbaImage, spec: &SkinSpec, frame: u32, body_y: i32) {
             // Bread crumb
             fill_rect(img, 5, body_y + nib, 4, 3, p.food_main);
             fill_rect(img, 6, body_y + 1 + nib, 2, 1, p.food_accent);
+        }
+        SpeciesId::Parrot => {
+            // Seed / nut
+            fill_ellipse(img, 6, body_y + nib, 2, 2, p.food_main);
+            set_px(img, 6, body_y + nib, p.food_accent);
+        }
+        SpeciesId::Bee => {
+            // Pink flower
+            fill_ellipse(img, 6, body_y - 1 + nib, 2, 2, p.food_main);
+            set_px(img, 6, body_y + 1 + nib, p.food_accent);
+            set_px(img, 6, body_y + 2 + nib, p.food_accent);
         }
     }
 }

@@ -162,10 +162,14 @@ pub enum PetState {
     Idle,
     Walk,
     Jump,
+    Fly,
     Eat,
     Sleep,
     Petting,
     Play,
+    ChaseCursor,
+    GrabCursor,
+    UseLitter,
     Dragged,
     Fall,
 }
@@ -174,12 +178,12 @@ impl PetState {
     pub fn animation(self) -> AnimationKind {
         match self {
             PetState::Idle => AnimationKind::Idle,
-            PetState::Walk => AnimationKind::Walk,
-            PetState::Jump => AnimationKind::Jump,
+            PetState::Walk | PetState::UseLitter => AnimationKind::Walk,
+            PetState::Jump | PetState::Fly => AnimationKind::Jump,
             PetState::Eat => AnimationKind::Eat,
             PetState::Sleep => AnimationKind::Sleep,
             PetState::Petting => AnimationKind::Pet,
-            PetState::Play => AnimationKind::Play,
+            PetState::Play | PetState::ChaseCursor | PetState::GrabCursor => AnimationKind::Play,
             PetState::Dragged | PetState::Fall => AnimationKind::Drag,
         }
     }
@@ -189,12 +193,48 @@ impl PetState {
             PetState::Idle => "Idle",
             PetState::Walk => "Walking",
             PetState::Jump => "Jumping",
+            PetState::Fly => "Flying",
             PetState::Eat => "Eating",
             PetState::Sleep => "Sleeping",
             PetState::Petting => "Happy!",
             PetState::Play => "Playing",
+            PetState::ChaseCursor => "Chasing Cursor",
+            PetState::GrabCursor => "Caught Cursor!",
+            PetState::UseLitter => "Visiting Spot",
             PetState::Dragged => "Picked Up",
             PetState::Fall => "Falling",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LitterPhase {
+    Approaching,
+    Interacting,
+    Leaving,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveProp {
+    pub pet_id: PetId,
+    pub species: SpeciesId,
+    pub x: f32,
+    pub y: f32,
+    pub size: f32,
+    pub alpha: f32,
+    pub fading_out: bool,
+    pub is_sleep_prop: bool,
+    pub hide_separate_pet: bool,
+    pub interacting_scene: bool,
+}
+
+impl ActiveProp {
+    pub fn rect(&self) -> RectF {
+        RectF {
+            x: self.x,
+            y: self.y,
+            w: self.size,
+            h: self.size,
         }
     }
 }
@@ -247,6 +287,15 @@ pub struct Pet {
     pub greeting_cooldown: f32,
     pub look_cooldown: f32,
     pub has_baked_fx: bool,
+    pub fly_target: Option<(f32, f32)>,
+    pub bee_dash: bool,
+    pub wall_climb_side: Option<Facing>,
+    pub chase_reach_active: bool,
+    pub grab_offset: (f32, f32),
+    pub cursor_chase_cooldown: f32,
+    pub litter_phase: LitterPhase,
+    pub litter_cooldown: f32,
+    pub sleep_at_home: bool,
 }
 
 impl Pet {
@@ -285,6 +334,15 @@ impl Pet {
             greeting_cooldown: 0.0,
             look_cooldown: 2.5,
             has_baked_fx: false,
+            fly_target: None,
+            bee_dash: false,
+            wall_climb_side: None,
+            chase_reach_active: false,
+            grab_offset: (0.0, 0.0),
+            cursor_chase_cooldown: 2.5,
+            litter_phase: LitterPhase::Approaching,
+            litter_cooldown: 32.0,
+            sleep_at_home: false,
         }
     }
 
@@ -345,10 +403,13 @@ impl Rng {
 pub struct PetWorld {
     pub pets: Vec<Pet>,
     pub particles: Vec<Particle>,
+    pub props: Vec<ActiveProp>,
     pub physics: PhysicsConfig,
     pub paused: bool,
     pub next_id: u64,
     pub rng: Rng,
+    last_cursor: Option<(f32, f32)>,
+    pub cursor_speed: f32,
     emit_scratch: Vec<Particle>,
 }
 
@@ -357,10 +418,13 @@ impl PetWorld {
         Self {
             pets: Vec::new(),
             particles: Vec::with_capacity(MAX_PARTICLES),
+            props: Vec::new(),
             physics,
             paused: false,
             next_id: 1,
             rng: Rng::new(seed),
+            last_cursor: None,
+            cursor_speed: 0.0,
             emit_scratch: Vec::with_capacity(16),
         }
     }
@@ -384,20 +448,39 @@ impl PetWorld {
                 .range_f32(bounds.x + size * 0.25, max_x.max(bounds.x + size * 0.25))
                 .clamp(bounds.x, max_x)
         };
-        let y = (bounds.floor_y - size).max(bounds.y);
+        let is_bee = species.is_flying_only();
+        let y = if is_bee {
+            (bounds.y + bounds.height * 0.35).clamp(bounds.y, (bounds.floor_y - size).max(bounds.y))
+        } else {
+            (bounds.floor_y - size).max(bounds.y)
+        };
         let mut pet = Pet::new(id, name, species, skin_id, accessory, x, y);
-        pet.on_ground = true;
-        pet.state = PetState::Walk;
         pet.facing = if self.rng.next_f32() < 0.5 {
             Facing::Left
         } else {
             Facing::Right
         };
-        pet.vx = match pet.facing {
-            Facing::Left => -self.physics.walk_speed * 0.85,
-            Facing::Right => self.physics.walk_speed * 0.85,
-        };
-        pet.state_timer = self.rng.range_f32(3.0, 6.5);
+        if is_bee {
+            pet.on_ground = false;
+            pet.state = PetState::Fly;
+            pet.fly_target = Some((
+                self.rng.range_f32(bounds.x + size * 0.5, max_x),
+                self.rng.range_f32(
+                    bounds.y + size * 0.5,
+                    (bounds.floor_y - size * 1.4).max(bounds.y + size * 0.5),
+                ),
+            ));
+            pet.state_timer = self.rng.range_f32(3.5, 6.5);
+        } else {
+            pet.on_ground = true;
+            pet.state = PetState::Walk;
+            pet.vx = match pet.facing {
+                Facing::Left => -self.physics.walk_speed * 0.85,
+                Facing::Right => self.physics.walk_speed * 0.85,
+            };
+            pet.state_timer = self.rng.range_f32(3.0, 6.5);
+        }
+        pet.litter_cooldown = self.rng.range_f32(28.0, 52.0);
         self.pets.push(pet);
         id
     }
@@ -405,6 +488,7 @@ impl PetWorld {
     pub fn remove_pet(&mut self, id: PetId) -> bool {
         let before = self.pets.len();
         self.pets.retain(|p| p.id != id);
+        self.props.retain(|pr| pr.pet_id != id);
         self.pets.len() != before
     }
 
@@ -417,11 +501,26 @@ impl PetWorld {
     }
 
     pub fn pick_pet_at(&self, px: f32, py: f32) -> Option<PetId> {
-        self.pets
+        if let Some(pid) = self
+            .pets
             .iter()
             .rev()
-            .find(|p| p.hitbox(self.physics.scale).contains(px, py))
+            .find(|p| {
+                let hidden = self
+                    .props
+                    .iter()
+                    .any(|pr| pr.pet_id == p.id && pr.hide_separate_pet);
+                !hidden && p.hitbox(self.physics.scale).contains(px, py)
+            })
             .map(|p| p.id)
+        {
+            return Some(pid);
+        }
+        self.props
+            .iter()
+            .rev()
+            .find(|pr| pr.hide_separate_pet && pr.rect().contains(px, py))
+            .map(|pr| pr.pet_id)
     }
 
     pub fn push_particle(&mut self, particle: Particle) {
@@ -443,6 +542,18 @@ impl PetWorld {
 
         self.update_particles(dt, bounds);
 
+        // Compute smoothed OS cursor speed for releasing GrabCursor on sharp mouse flicks
+        let instant_speed = match (self.last_cursor, cursor) {
+            (Some((lx, ly)), Some((cx, cy))) => {
+                let dx = cx - lx;
+                let dy = cy - ly;
+                (dx * dx + dy * dy).sqrt() / dt.max(0.001)
+            }
+            _ => 0.0,
+        };
+        self.cursor_speed = self.cursor_speed * 0.5 + instant_speed * 0.5;
+        self.last_cursor = cursor;
+
         if self.paused {
             for pet in &mut self.pets {
                 pet.anim_time += dt * 0.25;
@@ -451,19 +562,41 @@ impl PetWorld {
         }
 
         let count = self.pets.len();
+        let cursor_speed = self.cursor_speed;
         self.emit_scratch.clear();
         {
             let PetWorld {
                 pets,
+                props,
                 physics,
                 rng,
                 emit_scratch,
                 ..
             } = self;
             for pet in pets.iter_mut() {
-                fsm::step_pet_fsm(pet, dt, physics, cursor, rng, emit_scratch);
+                fsm::step_pet_fsm(
+                    pet,
+                    dt,
+                    bounds,
+                    physics,
+                    cursor,
+                    cursor_speed,
+                    props,
+                    rng,
+                    emit_scratch,
+                );
                 physics::step_pet_physics(pet, dt, bounds, physics);
             }
+
+            // Fade props smoothly in/out
+            for prop in props.iter_mut() {
+                if prop.fading_out {
+                    prop.alpha = (prop.alpha - dt * 1.8).max(0.0);
+                } else {
+                    prop.alpha = (prop.alpha + dt * 2.8).min(1.0);
+                }
+            }
+            props.retain(|pr| !pr.fading_out || pr.alpha > 0.01);
 
             // Multi-pet friendly greetings when two pets pass near each other
             if count >= 2 {

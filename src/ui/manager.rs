@@ -1277,6 +1277,12 @@ fn render_physics(
                 .changed();
             changed |= ui
                 .checkbox(
+                    &mut config.physics.chase_and_grab_cursor,
+                    "Chase & Grab Cursor",
+                )
+                .changed();
+            changed |= ui
+                .checkbox(
                     &mut config.physics.screen_edge_clamping,
                     "Screen Edge Collision Clamping (always recommended)",
                 )

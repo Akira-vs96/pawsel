@@ -758,10 +758,12 @@ fn all_six_species_24_frames_and_jump_phases() {
         AnimationKind::Pet,
     ];
 
-    // Check all 144 frames across all 6 default species
+    // Check all 192 frames across all 8 default species
     for sp in SpeciesId::BUILTIN {
         let skin = mgr.get_skin_exact(sp.default_skin_id()).unwrap();
         for anim in anims {
+            let is_centered_flight = (sp == SpeciesId::Parrot && anim == AnimationKind::Jump)
+                || (sp == SpeciesId::Bee && anim != AnimationKind::Sleep);
             for f in 0..4u32 {
                 let frame = skin.extract_frame(anim, f);
                 assert_eq!((frame.width(), frame.height()), (64, 64));
@@ -778,10 +780,17 @@ fn all_six_species_24_frames_and_jump_phases() {
                     }
                 }
                 let by = bottom_y.unwrap_or_else(|| panic!("{sp:?} {anim:?} frame {f} is empty"));
-                assert!(
-                    (61..=62).contains(&by),
-                    "{sp:?} {anim:?} frame {f} bottom={by} (expected 61..=62)"
-                );
+                if is_centered_flight {
+                    assert!(
+                        (2..=62).contains(&by),
+                        "{sp:?} {anim:?} frame {f} bottom={by} (expected centered 2..=62)"
+                    );
+                } else {
+                    assert!(
+                        (61..=62).contains(&by),
+                        "{sp:?} {anim:?} frame {f} bottom={by} (expected 61..=62)"
+                    );
+                }
             }
         }
     }
@@ -853,7 +862,7 @@ fn palette_skins_differ_and_optional_qa_sheet() {
     let tile = 64u32;
     let mut qa_img = qa_dir
         .as_ref()
-        .map(|_| RgbaImage::new(7 * 2 * tile, 6 * tile));
+        .map(|_| RgbaImage::new(7 * 2 * tile, SpeciesId::BUILTIN.len() as u32 * tile));
 
     for (si, sp) in SpeciesId::BUILTIN.iter().enumerate() {
         let base = mgr.get_skin_exact(sp.default_skin_id()).unwrap().sheet();
@@ -894,4 +903,240 @@ fn palette_skins_differ_and_optional_qa_sheet() {
         img.save(out_dir.join("qa_all_skins_idle_eat.png")).unwrap();
     }
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn props_and_interaction_sprites_embedded_for_all_species() {
+    let dir = unique_temp_dir("props_interactions");
+    let mgr = AssetManager::new(dir.clone());
+    for sp in SpeciesId::BUILTIN {
+        for (kind, img_opt) in [
+            ("litter", mgr.litter_prop_image(&sp)),
+            ("grab", mgr.cursor_grab_image(&sp)),
+            ("chase", mgr.cursor_chase_image(&sp)),
+            ("litter_use", mgr.litter_use_image(&sp)),
+        ] {
+            let img = img_opt.unwrap_or_else(|| panic!("Missing {kind} sprite for {sp:?}"));
+            assert_eq!((img.width(), img.height()), (64, 64));
+            assert_eq!(
+                img.get_pixel(0, 0)[3],
+                0,
+                "{kind} sprite for {sp:?} must have transparent top-left corner"
+            );
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn parrot_and_bee_flight_and_sleep_props() {
+    let bounds = VirtualBounds::from_local_size(1280.0, 720.0, 40.0);
+    let mut world = PetWorld::new(PhysicsConfig::default(), 77);
+
+    let bee_id = world.spawn_pet(
+        "Bee".to_string(),
+        SpeciesId::Bee,
+        "honey_bee".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+    let parrot_id = world.spawn_pet(
+        "Parrot".to_string(),
+        SpeciesId::Parrot,
+        "emerald_parrot".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+
+    // Bee spawns airborne and ignores gravity
+    {
+        let bee = world.get_pet(bee_id).unwrap();
+        assert_eq!(bee.state, PetState::Fly);
+        assert!(!bee.on_ground);
+        assert!(bee.y < bounds.floor_y - 100.0);
+    }
+    for _ in 0..40 {
+        world.step(0.03, &bounds, None);
+    }
+    assert!(
+        !world.get_pet(bee_id).unwrap().on_ground,
+        "Bee must stay airborne (ignore gravity)"
+    );
+
+    // Trigger sleep for both -> Beehive at top corner for Bee, perch for Parrot
+    {
+        let PetWorld {
+            pets, rng, props, ..
+        } = &mut world;
+        for pet in pets.iter_mut() {
+            fsm::trigger_sleep_with_bounds(pet, &bounds, 2.0, rng, props);
+        }
+    }
+    assert!(
+        world
+            .props
+            .iter()
+            .any(|p| p.pet_id == bee_id && p.is_sleep_prop && p.y < 30.0),
+        "Bee must spawn beehive in top corner"
+    );
+    assert!(
+        world
+            .props
+            .iter()
+            .any(|p| p.pet_id == parrot_id && p.is_sleep_prop),
+        "Parrot must spawn sleep perch"
+    );
+
+    // Step until Bee enters hive and emits Zzz
+    let mut saw_zzz = false;
+    for _ in 0..400 {
+        world.step(0.03, &bounds, None);
+        if world.particles.iter().any(|p| p.kind == ParticleKind::Zzz) {
+            saw_zzz = true;
+            break;
+        }
+    }
+    assert!(
+        saw_zzz,
+        "Sleeping Bee/Parrot should emit Zzz from sleep prop"
+    );
+}
+
+#[test]
+fn cursor_chase_grab_and_release_per_species() {
+    let bounds = VirtualBounds::from_local_size(1280.0, 720.0, 40.0);
+
+    // Ground-only non-climbers (Bunny, Dog, RedFox, Duck) must NEVER latch onto side walls
+    for sp in [
+        SpeciesId::Bunny,
+        SpeciesId::Dog,
+        SpeciesId::RedFox,
+        SpeciesId::Duck,
+    ] {
+        let mut world = PetWorld::new(PhysicsConfig::default(), 13);
+        let pid = world.spawn_pet(
+            sp.display_name(),
+            sp.clone(),
+            sp.default_skin_id().to_string(),
+            AccessoryId::None,
+            &bounds,
+        );
+        {
+            let PetWorld { pets, rng, .. } = &mut world;
+            let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+            pet.x = bounds.x + 2.0; // right at left wall
+            fsm::trigger_chase_cursor(pet, rng);
+        }
+        let high_cursor = Some((bounds.x + 12.0, bounds.y + 120.0));
+        for _ in 0..40 {
+            world.step(0.03, &bounds, high_cursor);
+            assert!(
+                world.get_pet(pid).unwrap().wall_climb_side.is_none(),
+                "{sp:?} must NOT climb vertical walls"
+            );
+        }
+    }
+
+    // Cat and Frog CAN climb side walls for a high cursor near the wall
+    for sp in [SpeciesId::Cat, SpeciesId::Frog] {
+        let mut world = PetWorld::new(PhysicsConfig::default(), 19);
+        let pid = world.spawn_pet(
+            sp.display_name(),
+            sp.clone(),
+            sp.default_skin_id().to_string(),
+            AccessoryId::None,
+            &bounds,
+        );
+        {
+            let PetWorld { pets, rng, .. } = &mut world;
+            let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+            pet.x = bounds.x + 2.0;
+            fsm::trigger_chase_cursor(pet, rng);
+        }
+        let high_cursor = Some((bounds.x + 12.0, bounds.y + 120.0));
+        let mut climbed = false;
+        for _ in 0..30 {
+            world.step(0.03, &bounds, high_cursor);
+            if world.get_pet(pid).unwrap().wall_climb_side.is_some() {
+                climbed = true;
+                break;
+            }
+        }
+        assert!(climbed, "{sp:?} should climb side wall for high cursor");
+    }
+
+    // GrabCursor catches on contact and releases immediately on sharp mouse movement
+    let mut world = PetWorld::new(PhysicsConfig::default(), 23);
+    let pid = world.spawn_pet(
+        "Bee".to_string(),
+        SpeciesId::Bee,
+        "honey_bee".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+    let (cx, cy) = {
+        let PetWorld { pets, rng, .. } = &mut world;
+        let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+        fsm::trigger_chase_cursor(pet, rng);
+        (pet.x + 32.0, pet.y + 32.0)
+    };
+    world.step(0.03, &bounds, Some((cx, cy)));
+    assert_eq!(world.get_pet(pid).unwrap().state, PetState::GrabCursor);
+    // Sudden large cursor flick -> release immediately
+    world.step(0.03, &bounds, Some((cx + 300.0, cy)));
+    world.step(0.03, &bounds, Some((cx + 600.0, cy)));
+    assert_ne!(
+        world.get_pet(pid).unwrap().state,
+        PetState::GrabCursor,
+        "Fast mouse movement must release GrabCursor"
+    );
+}
+
+#[test]
+fn use_litter_full_lifecycle_and_fadeout() {
+    use pawsel::sim::LitterPhase;
+
+    let bounds = VirtualBounds::from_local_size(1280.0, 720.0, 40.0);
+    let mut world = PetWorld::new(PhysicsConfig::default(), 31);
+    let pid = world.spawn_pet(
+        "Cat".to_string(),
+        SpeciesId::Cat,
+        "ginger_tabby".to_string(),
+        AccessoryId::None,
+        &bounds,
+    );
+    {
+        let PetWorld {
+            pets, rng, props, ..
+        } = &mut world;
+        let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+        fsm::trigger_use_litter(pet, &bounds, 2.0, rng, props);
+    }
+    assert_eq!(world.get_pet(pid).unwrap().state, PetState::UseLitter);
+    assert_eq!(world.props.len(), 1);
+
+    let mut saw_interacting = false;
+    let mut saw_leaving = false;
+    for _ in 0..500 {
+        world.step(0.03, &bounds, None);
+        let p = world.get_pet(pid).unwrap();
+        if p.state == PetState::UseLitter && p.litter_phase == LitterPhase::Interacting {
+            saw_interacting = true;
+        }
+        if p.state == PetState::UseLitter && p.litter_phase == LitterPhase::Leaving {
+            saw_leaving = true;
+        }
+        if world.props.is_empty() {
+            break;
+        }
+    }
+    assert!(
+        saw_interacting,
+        "Pet must reach Interacting phase at litter"
+    );
+    assert!(saw_leaving, "Pet must transition to Leaving phase");
+    assert!(
+        world.props.is_empty(),
+        "Litter prop must fade out and be removed after use"
+    );
 }

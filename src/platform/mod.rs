@@ -252,6 +252,37 @@ impl ClickThroughController {
         }
     }
 
+    /// Queries the OS pointer position in logical coordinates relative to the overlay window.
+    /// Works even when the overlay window is click-through (e.g., X11 SHAPE input region).
+    pub fn query_cursor_local(
+        &self,
+        handle: RawWindowHandle,
+        pixels_per_point: f32,
+    ) -> Option<(f32, f32)> {
+        let scale = pixels_per_point.max(0.5);
+        #[cfg(target_os = "linux")]
+        {
+            self.inner
+                .query_cursor_local(handle)
+                .map(|(px, py)| (px / scale, py / scale))
+        }
+        #[cfg(target_os = "windows")]
+        {
+            match (
+                windows::global_cursor_pos(),
+                self.inner.window_origin_physical(handle),
+            ) {
+                (Some((gx, gy)), Some((ox, oy))) => Some(((gx - ox) / scale, (gy - oy) / scale)),
+                _ => None,
+            }
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            let _ = (handle, scale);
+            None
+        }
+    }
+
     pub fn apply_window_hints(&mut self, handle: RawWindowHandle, always_on_top: bool) {
         #[cfg(target_os = "linux")]
         {

@@ -200,6 +200,13 @@ impl X11OverlayHelper {
         self.shape_active
     }
 
+    pub fn query_cursor_local(&self, handle: RawWindowHandle) -> Option<(f32, f32)> {
+        let win = extract_x11_window(handle)?;
+        let conn = self.conn.as_ref()?;
+        let reply = conn.query_pointer(win).ok()?.reply().ok()?;
+        Some((reply.win_x as f32, reply.win_y as f32))
+    }
+
     pub fn apply_ewmh_hints(&mut self, handle: RawWindowHandle, always_on_top: bool) {
         if self.hints_applied && self.last_always_on_top == Some(always_on_top) {
             return;

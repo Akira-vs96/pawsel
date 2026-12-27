@@ -6,6 +6,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::assets::{AccessoryId, SpeciesId};
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PhysicsConfig {
@@ -19,6 +23,8 @@ pub struct PhysicsConfig {
     pub snap_to_taskbar: bool,
     pub walk_on_window_ledges: bool,
     pub allow_grab_and_toss: bool,
+    #[serde(default = "default_true")]
+    pub chase_and_grab_cursor: bool,
     pub screen_edge_clamping: bool,
     pub dpi_auto_detect: bool,
 }
@@ -36,6 +42,7 @@ impl Default for PhysicsConfig {
             snap_to_taskbar: true,
             walk_on_window_ledges: false,
             allow_grab_and_toss: true,
+            chase_and_grab_cursor: true,
             screen_edge_clamping: true,
             dpi_auto_detect: true,
         }

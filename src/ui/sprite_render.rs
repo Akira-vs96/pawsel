@@ -364,5 +364,21 @@ fn draw_food_prop(painter: &egui::Painter, pos: Pos2, species: &SpeciesId, s: f3
             draw_px(0.0, 0.0, 3.4, 2.4, crust);
             draw_px(0.0, 0.2, 2.4, 1.5, crumb);
         }
+        SpeciesId::Parrot => {
+            // Sunflower seed / nut
+            let shell = Color32::from_rgb(176, 122, 68);
+            let kernel = Color32::from_rgb(244, 214, 146);
+            draw_px(0.0, 0.0, 2.4, 2.8, shell);
+            draw_px(0.0, 0.0, 1.2, 1.8, kernel);
+        }
+        SpeciesId::Bee => {
+            // Pink blossom with green stem
+            let petal = Color32::from_rgb(244, 118, 162);
+            let center = Color32::from_rgb(254, 216, 86);
+            let stem = Color32::from_rgb(76, 178, 86);
+            draw_px(0.0, 1.2, 0.8, 2.2, stem);
+            draw_px(0.0, -0.4, 2.8, 2.2, petal);
+            draw_px(0.0, -0.4, 1.0, 1.0, center);
+        }
     }
 }

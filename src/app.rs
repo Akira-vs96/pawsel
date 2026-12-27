@@ -33,6 +33,10 @@ struct SharedState {
     manager_state: ManagerState,
     skin_textures: HashMap<String, (u64, TextureHandle)>,
     accessory_textures: HashMap<AccessoryId, TextureHandle>,
+    litter_prop_textures: HashMap<SpeciesId, TextureHandle>,
+    cursor_grab_textures: HashMap<SpeciesId, TextureHandle>,
+    cursor_chase_textures: HashMap<SpeciesId, TextureHandle>,
+    litter_use_textures: HashMap<SpeciesId, TextureHandle>,
     monitors: Vec<MonitorRect>,
     backend: SessionBackend,
     tray_available: bool,
@@ -131,6 +135,10 @@ impl PawselApp {
             manager_state,
             skin_textures: HashMap::new(),
             accessory_textures: HashMap::new(),
+            litter_prop_textures: HashMap::new(),
+            cursor_grab_textures: HashMap::new(),
+            cursor_chase_textures: HashMap::new(),
+            litter_use_textures: HashMap::new(),
             monitors,
             backend,
             tray_available: tray.available,
@@ -249,8 +257,13 @@ impl PawselApp {
                     }
                 }
                 TrayAction::SleepAll => {
-                    for pet in &mut shared.world.pets {
-                        fsm::trigger_sleep(pet);
+                    let bounds = self.current_local_bounds(None);
+                    let scale = shared.world.physics.scale;
+                    let PetWorld {
+                        pets, rng, props, ..
+                    } = &mut shared.world;
+                    for pet in pets.iter_mut() {
+                        fsm::trigger_sleep_with_bounds(pet, &bounds, scale, rng, props);
                     }
                 }
                 TrayAction::TogglePause => {
@@ -310,13 +323,32 @@ impl PawselApp {
                     }
                 }
                 OverlayAction::Sleep(id) => {
-                    if let Some(pet) = shared.world.get_pet_mut(id) {
-                        fsm::trigger_sleep(pet);
+                    let bounds = self.current_local_bounds(None);
+                    let PetWorld {
+                        pets, rng, props, ..
+                    } = &mut shared.world;
+                    if let Some(pet) = pets.iter_mut().find(|p| p.id == id) {
+                        fsm::trigger_sleep_with_bounds(pet, &bounds, scale, rng, props);
                     }
                 }
                 OverlayAction::Play(id) => {
                     if let Some(pet) = shared.world.get_pet_mut(id) {
                         fsm::trigger_play(pet, &physics, &mut out);
+                    }
+                }
+                OverlayAction::ChaseCursor(id) => {
+                    let PetWorld { pets, rng, .. } = &mut shared.world;
+                    if let Some(pet) = pets.iter_mut().find(|p| p.id == id) {
+                        fsm::trigger_chase_cursor(pet, rng);
+                    }
+                }
+                OverlayAction::UseLitter(id) => {
+                    let bounds = self.current_local_bounds(None);
+                    let PetWorld {
+                        pets, rng, props, ..
+                    } = &mut shared.world;
+                    if let Some(pet) = pets.iter_mut().find(|p| p.id == id) {
+                        fsm::trigger_use_litter(pet, &bounds, scale, rng, props);
                     }
                 }
                 OverlayAction::PickUp(id) => {
@@ -631,7 +663,22 @@ impl PawselApp {
                     .world
                     .pets
                     .iter()
+                    .filter(|p| {
+                        !shared
+                            .world
+                            .props
+                            .iter()
+                            .any(|pr| pr.pet_id == p.id && pr.hide_separate_pet)
+                    })
                     .map(|p| p.hitbox(scale).expand(6.0)),
+            );
+            self.hitbox_scratch.extend(
+                shared
+                    .world
+                    .props
+                    .iter()
+                    .filter(|pr| pr.hide_separate_pet)
+                    .map(|pr| pr.rect().expand(6.0)),
             );
             if let Some(menu_r) = self.overlay_interaction.context_menu_rect {
                 self.hitbox_scratch.push(menu_r.expand(2.0));
@@ -707,7 +754,12 @@ impl eframe::App for PawselApp {
         let vp_size = ctx.input(|i| i.viewport_rect().size());
         let local_bounds = self.current_local_bounds(Some((vp_size.x, vp_size.y)));
         self.last_window_bounds = Some(local_bounds.clone());
-        let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
+        let ppp = ctx.pixels_per_point();
+        let os_cursor = frame
+            .window_handle()
+            .ok()
+            .and_then(|wh| self.click_through.query_cursor_local(wh.as_raw(), ppp));
+        let cursor = os_cursor.or_else(|| ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y))));
 
         let shared_arc = Arc::clone(&self.shared);
         let mut shared = shared_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -760,6 +812,10 @@ impl eframe::App for PawselApp {
                 assets,
                 skin_textures,
                 accessory_textures,
+                litter_prop_textures,
+                cursor_grab_textures,
+                cursor_chase_textures,
+                litter_use_textures,
                 ..
             } = &mut *shared;
             let overlay_actions = overlay::render_overlay(
@@ -768,6 +824,10 @@ impl eframe::App for PawselApp {
                 assets,
                 skin_textures,
                 accessory_textures,
+                litter_prop_textures,
+                cursor_grab_textures,
+                cursor_chase_textures,
+                litter_use_textures,
                 &mut self.overlay_interaction,
                 always_on_top,
                 dt,
@@ -943,6 +1003,45 @@ fn upload_needed_textures(
             let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
             let tex = ctx.load_texture(format!("acc_{acc:?}"), img, opts);
             shared.accessory_textures.insert(acc, tex);
+            uploaded = true;
+        }
+    }
+
+    for sp in SpeciesId::BUILTIN {
+        if !shared.litter_prop_textures.contains_key(&sp)
+            && let Some(rgba) = shared.assets.litter_prop_image(&sp)
+        {
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let tex = ctx.load_texture(format!("litter_{}", sp.slug()), img, opts);
+            shared.litter_prop_textures.insert(sp.clone(), tex);
+            uploaded = true;
+        }
+        if !shared.cursor_grab_textures.contains_key(&sp)
+            && let Some(rgba) = shared.assets.cursor_grab_image(&sp)
+        {
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let tex = ctx.load_texture(format!("grab_{}", sp.slug()), img, opts);
+            shared.cursor_grab_textures.insert(sp.clone(), tex);
+            uploaded = true;
+        }
+        if !shared.cursor_chase_textures.contains_key(&sp)
+            && let Some(rgba) = shared.assets.cursor_chase_image(&sp)
+        {
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let tex = ctx.load_texture(format!("chase_{}", sp.slug()), img, opts);
+            shared.cursor_chase_textures.insert(sp.clone(), tex);
+            uploaded = true;
+        }
+        if !shared.litter_use_textures.contains_key(&sp)
+            && let Some(rgba) = shared.assets.litter_use_image(&sp)
+        {
+            let size = [rgba.width() as usize, rgba.height() as usize];
+            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+            let tex = ctx.load_texture(format!("litter_use_{}", sp.slug()), img, opts);
+            shared.litter_use_textures.insert(sp, tex);
             uploaded = true;
         }
     }

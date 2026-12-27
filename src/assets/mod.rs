@@ -25,17 +25,21 @@ pub enum SpeciesId {
     RedFox,
     Frog,
     Duck,
+    Parrot,
+    Bee,
     Custom(String),
 }
 
 impl SpeciesId {
-    pub const BUILTIN: [SpeciesId; 6] = [
+    pub const BUILTIN: [SpeciesId; 8] = [
         SpeciesId::Bunny,
         SpeciesId::Cat,
         SpeciesId::Dog,
         SpeciesId::RedFox,
         SpeciesId::Frog,
         SpeciesId::Duck,
+        SpeciesId::Parrot,
+        SpeciesId::Bee,
     ];
 
     pub fn display_name(&self) -> String {
@@ -46,6 +50,8 @@ impl SpeciesId {
             SpeciesId::RedFox => "Red Fox".to_string(),
             SpeciesId::Frog => "Tree Frog".to_string(),
             SpeciesId::Duck => "Duckling".to_string(),
+            SpeciesId::Parrot => "Parrot".to_string(),
+            SpeciesId::Bee => "Bee".to_string(),
             SpeciesId::Custom(name) => name.clone(),
         }
     }
@@ -58,6 +64,8 @@ impl SpeciesId {
             SpeciesId::RedFox => "red_fox".to_string(),
             SpeciesId::Frog => "frog".to_string(),
             SpeciesId::Duck => "duck".to_string(),
+            SpeciesId::Parrot => "parrot".to_string(),
+            SpeciesId::Bee => "bee".to_string(),
             SpeciesId::Custom(name) => sanitize_id(name),
         }
     }
@@ -70,6 +78,8 @@ impl SpeciesId {
             "red_fox" | "redfox" | "fox" => SpeciesId::RedFox,
             "frog" | "tree_frog" => SpeciesId::Frog,
             "duck" | "duckling" => SpeciesId::Duck,
+            "parrot" | "macaw" | "bird" => SpeciesId::Parrot,
+            "bee" | "bumblebee" => SpeciesId::Bee,
             other => SpeciesId::Custom(other.to_string()),
         }
     }
@@ -82,6 +92,8 @@ impl SpeciesId {
             SpeciesId::RedFox => "autumn_fox",
             SpeciesId::Frog => "meadow_green",
             SpeciesId::Duck => "sunny_yellow",
+            SpeciesId::Parrot => "emerald_parrot",
+            SpeciesId::Bee => "honey_bee",
             SpeciesId::Custom(_) => "classic_white",
         }
     }
@@ -94,6 +106,8 @@ impl SpeciesId {
             SpeciesId::RedFox => "Berry",
             SpeciesId::Frog => "Bug",
             SpeciesId::Duck => "Bread",
+            SpeciesId::Parrot => "Seeds",
+            SpeciesId::Bee => "Nectar",
             SpeciesId::Custom(_) => "Treat",
         }
     }
@@ -106,8 +120,26 @@ impl SpeciesId {
             SpeciesId::RedFox => "munch!",
             SpeciesId::Frog => "slurp!",
             SpeciesId::Duck => "quack!",
+            SpeciesId::Parrot => "squawk!",
+            SpeciesId::Bee => "bzz yum!",
             SpeciesId::Custom(_) => "yum!",
         }
+    }
+
+    pub fn is_flying_only(&self) -> bool {
+        matches!(self, SpeciesId::Bee)
+    }
+
+    pub fn can_fly(&self) -> bool {
+        matches!(self, SpeciesId::Parrot | SpeciesId::Bee)
+    }
+
+    pub fn can_climb_walls(&self) -> bool {
+        matches!(self, SpeciesId::Cat | SpeciesId::Frog)
+    }
+
+    pub fn can_flap_to_cursor(&self) -> bool {
+        matches!(self, SpeciesId::Duck | SpeciesId::Parrot | SpeciesId::Bee)
     }
 }
 
@@ -357,6 +389,68 @@ pub fn accessory_anchor(species: &SpeciesId, accessory: AccessoryId) -> Accessor
             rel_x: 0.62,
             rel_y: 0.60,
             rel_size: 0.27,
+        },
+        // Parrot
+        (SpeciesId::Parrot, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.35,
+            rel_y: 0.25,
+            rel_size: 0.36,
+        },
+        (SpeciesId::Parrot, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.35,
+            rel_y: 0.28,
+            rel_size: 0.36,
+        },
+        (SpeciesId::Parrot, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.35,
+            rel_y: 0.27,
+            rel_size: 0.25,
+        },
+        (SpeciesId::Parrot, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.31,
+            rel_y: 0.43,
+            rel_size: 0.25,
+        },
+        (SpeciesId::Parrot, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.34,
+            rel_y: 0.64,
+            rel_size: 0.18,
+        },
+        (SpeciesId::Parrot, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.58,
+            rel_y: 0.62,
+            rel_size: 0.25,
+        },
+        // Bee
+        (SpeciesId::Bee, AccessoryId::WizardHat) => AccessoryAnchor {
+            rel_x: 0.34,
+            rel_y: 0.20,
+            rel_size: 0.35,
+        },
+        (SpeciesId::Bee, AccessoryId::StrawHat) => AccessoryAnchor {
+            rel_x: 0.34,
+            rel_y: 0.23,
+            rel_size: 0.35,
+        },
+        (SpeciesId::Bee, AccessoryId::Crown) => AccessoryAnchor {
+            rel_x: 0.34,
+            rel_y: 0.22,
+            rel_size: 0.25,
+        },
+        (SpeciesId::Bee, AccessoryId::Glasses) => AccessoryAnchor {
+            rel_x: 0.28,
+            rel_y: 0.44,
+            rel_size: 0.26,
+        },
+        (SpeciesId::Bee, AccessoryId::Bowtie) => AccessoryAnchor {
+            rel_x: 0.34,
+            rel_y: 0.64,
+            rel_size: 0.17,
+        },
+        (SpeciesId::Bee, AccessoryId::Backpack) => AccessoryAnchor {
+            rel_x: 0.60,
+            rel_y: 0.52,
+            rel_size: 0.24,
         },
     }
 }
@@ -689,6 +783,82 @@ pub fn accessory_anchor_for_skin(
         (SpeciesId::Duck, AnimationKind::Sleep, AccessoryId::Bowtie) => anchor(0.34, 0.78, 0.16),
         (SpeciesId::Duck, AnimationKind::Sleep, AccessoryId::Backpack) => anchor(0.59, 0.71, 0.25),
 
+        // ---- Parrot (6x4 64x64) ----
+        (SpeciesId::Parrot, AnimationKind::Idle, AccessoryId::WizardHat) => {
+            anchor(0.35, 0.27, 0.36)
+        }
+        (SpeciesId::Parrot, AnimationKind::Idle, AccessoryId::StrawHat) => anchor(0.35, 0.29, 0.36),
+        (SpeciesId::Parrot, AnimationKind::Idle, AccessoryId::Crown) => anchor(0.35, 0.29, 0.25),
+        (SpeciesId::Parrot, AnimationKind::Idle, AccessoryId::Glasses) => anchor(0.31, 0.45, 0.25),
+        (SpeciesId::Parrot, AnimationKind::Idle, AccessoryId::Bowtie) => anchor(0.35, 0.66, 0.17),
+        (SpeciesId::Parrot, AnimationKind::Idle, AccessoryId::Backpack) => anchor(0.57, 0.65, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Walk, AccessoryId::WizardHat) => {
+            anchor(0.31, 0.27, 0.35)
+        }
+        (SpeciesId::Parrot, AnimationKind::Walk, AccessoryId::StrawHat) => anchor(0.31, 0.29, 0.35),
+        (SpeciesId::Parrot, AnimationKind::Walk, AccessoryId::Crown) => anchor(0.31, 0.29, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Walk, AccessoryId::Glasses) => anchor(0.28, 0.45, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Walk, AccessoryId::Bowtie) => anchor(0.33, 0.66, 0.17),
+        (SpeciesId::Parrot, AnimationKind::Walk, AccessoryId::Backpack) => anchor(0.55, 0.65, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Jump, AccessoryId::WizardHat) => {
+            anchor(0.31, 0.26, 0.34)
+        }
+        (SpeciesId::Parrot, AnimationKind::Jump, AccessoryId::StrawHat) => anchor(0.31, 0.28, 0.34),
+        (SpeciesId::Parrot, AnimationKind::Jump, AccessoryId::Crown) => anchor(0.31, 0.28, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Jump, AccessoryId::Glasses) => anchor(0.28, 0.43, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Jump, AccessoryId::Bowtie) => anchor(0.34, 0.60, 0.16),
+        (SpeciesId::Parrot, AnimationKind::Jump, AccessoryId::Backpack) => anchor(0.55, 0.56, 0.23),
+        (SpeciesId::Parrot, AnimationKind::Eat, AccessoryId::WizardHat) => anchor(0.35, 0.31, 0.35),
+        (SpeciesId::Parrot, AnimationKind::Eat, AccessoryId::StrawHat) => anchor(0.35, 0.33, 0.35),
+        (SpeciesId::Parrot, AnimationKind::Eat, AccessoryId::Crown) => anchor(0.35, 0.33, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Eat, AccessoryId::Glasses) => anchor(0.31, 0.47, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Eat, AccessoryId::Bowtie) => anchor(0.36, 0.68, 0.17),
+        (SpeciesId::Parrot, AnimationKind::Eat, AccessoryId::Backpack) => anchor(0.59, 0.66, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Sleep, AccessoryId::WizardHat) => {
+            anchor(0.33, 0.44, 0.34)
+        }
+        (SpeciesId::Parrot, AnimationKind::Sleep, AccessoryId::StrawHat) => {
+            anchor(0.33, 0.46, 0.34)
+        }
+        (SpeciesId::Parrot, AnimationKind::Sleep, AccessoryId::Crown) => anchor(0.33, 0.46, 0.23),
+        (SpeciesId::Parrot, AnimationKind::Sleep, AccessoryId::Glasses) => anchor(0.29, 0.62, 0.24),
+        (SpeciesId::Parrot, AnimationKind::Sleep, AccessoryId::Bowtie) => anchor(0.33, 0.78, 0.16),
+        (SpeciesId::Parrot, AnimationKind::Sleep, AccessoryId::Backpack) => {
+            anchor(0.58, 0.70, 0.23)
+        }
+
+        // ---- Bee (6x4 64x64) ----
+        (SpeciesId::Bee, AnimationKind::Idle, AccessoryId::WizardHat) => anchor(0.33, 0.23, 0.34),
+        (SpeciesId::Bee, AnimationKind::Idle, AccessoryId::StrawHat) => anchor(0.33, 0.25, 0.34),
+        (SpeciesId::Bee, AnimationKind::Idle, AccessoryId::Crown) => anchor(0.33, 0.25, 0.24),
+        (SpeciesId::Bee, AnimationKind::Idle, AccessoryId::Glasses) => anchor(0.27, 0.46, 0.25),
+        (SpeciesId::Bee, AnimationKind::Idle, AccessoryId::Bowtie) => anchor(0.33, 0.65, 0.16),
+        (SpeciesId::Bee, AnimationKind::Idle, AccessoryId::Backpack) => anchor(0.59, 0.54, 0.23),
+        (SpeciesId::Bee, AnimationKind::Walk, AccessoryId::WizardHat) => anchor(0.33, 0.23, 0.34),
+        (SpeciesId::Bee, AnimationKind::Walk, AccessoryId::StrawHat) => anchor(0.33, 0.25, 0.34),
+        (SpeciesId::Bee, AnimationKind::Walk, AccessoryId::Crown) => anchor(0.33, 0.25, 0.24),
+        (SpeciesId::Bee, AnimationKind::Walk, AccessoryId::Glasses) => anchor(0.27, 0.46, 0.25),
+        (SpeciesId::Bee, AnimationKind::Walk, AccessoryId::Bowtie) => anchor(0.33, 0.65, 0.16),
+        (SpeciesId::Bee, AnimationKind::Walk, AccessoryId::Backpack) => anchor(0.59, 0.54, 0.23),
+        (SpeciesId::Bee, AnimationKind::Jump, AccessoryId::WizardHat) => anchor(0.30, 0.26, 0.33),
+        (SpeciesId::Bee, AnimationKind::Jump, AccessoryId::StrawHat) => anchor(0.30, 0.28, 0.33),
+        (SpeciesId::Bee, AnimationKind::Jump, AccessoryId::Crown) => anchor(0.30, 0.28, 0.23),
+        (SpeciesId::Bee, AnimationKind::Jump, AccessoryId::Glasses) => anchor(0.24, 0.48, 0.24),
+        (SpeciesId::Bee, AnimationKind::Jump, AccessoryId::Bowtie) => anchor(0.31, 0.65, 0.16),
+        (SpeciesId::Bee, AnimationKind::Jump, AccessoryId::Backpack) => anchor(0.56, 0.53, 0.22),
+        (SpeciesId::Bee, AnimationKind::Eat, AccessoryId::WizardHat) => anchor(0.41, 0.19, 0.33),
+        (SpeciesId::Bee, AnimationKind::Eat, AccessoryId::StrawHat) => anchor(0.41, 0.21, 0.33),
+        (SpeciesId::Bee, AnimationKind::Eat, AccessoryId::Crown) => anchor(0.41, 0.21, 0.23),
+        (SpeciesId::Bee, AnimationKind::Eat, AccessoryId::Glasses) => anchor(0.36, 0.42, 0.24),
+        (SpeciesId::Bee, AnimationKind::Eat, AccessoryId::Bowtie) => anchor(0.41, 0.62, 0.16),
+        (SpeciesId::Bee, AnimationKind::Eat, AccessoryId::Backpack) => anchor(0.66, 0.52, 0.22),
+        (SpeciesId::Bee, AnimationKind::Sleep, AccessoryId::WizardHat) => anchor(0.33, 0.48, 0.33),
+        (SpeciesId::Bee, AnimationKind::Sleep, AccessoryId::StrawHat) => anchor(0.33, 0.50, 0.33),
+        (SpeciesId::Bee, AnimationKind::Sleep, AccessoryId::Crown) => anchor(0.33, 0.50, 0.23),
+        (SpeciesId::Bee, AnimationKind::Sleep, AccessoryId::Glasses) => anchor(0.26, 0.69, 0.24),
+        (SpeciesId::Bee, AnimationKind::Sleep, AccessoryId::Bowtie) => anchor(0.32, 0.84, 0.15),
+        (SpeciesId::Bee, AnimationKind::Sleep, AccessoryId::Backpack) => anchor(0.59, 0.72, 0.22),
+
         _ => accessory_anchor(species, accessory),
     }
 }
@@ -986,6 +1156,10 @@ pub struct AssetManager {
     pub custom_dir: PathBuf,
     skins: BTreeMap<String, LoadedSkin>,
     accessories: BTreeMap<AccessoryId, RgbaImage>,
+    litter_props: BTreeMap<SpeciesId, RgbaImage>,
+    cursor_grab_sprites: BTreeMap<SpeciesId, RgbaImage>,
+    cursor_chase_sprites: BTreeMap<SpeciesId, RgbaImage>,
+    litter_use_sprites: BTreeMap<SpeciesId, RgbaImage>,
     pub errors: Vec<AssetError>,
     next_revision: u64,
 }
@@ -996,11 +1170,16 @@ impl AssetManager {
             custom_dir,
             skins: BTreeMap::new(),
             accessories: BTreeMap::new(),
+            litter_props: BTreeMap::new(),
+            cursor_grab_sprites: BTreeMap::new(),
+            cursor_chase_sprites: BTreeMap::new(),
+            litter_use_sprites: BTreeMap::new(),
             errors: Vec::new(),
             next_revision: 1,
         };
         mgr.load_builtins();
         mgr.load_accessories();
+        mgr.load_props_and_interactions();
         let _ = mgr.reload_custom_skins();
         mgr
     }
@@ -1057,6 +1236,20 @@ impl AssetManager {
                 SpeciesId::Duck,
                 9.0,
                 include_bytes!("../../assets/sprites/duck_sheet.png"),
+            ),
+            (
+                "emerald_parrot",
+                "Default / Classic Pixel",
+                SpeciesId::Parrot,
+                9.0,
+                include_bytes!("../../assets/sprites/parrot_sheet.png"),
+            ),
+            (
+                "honey_bee",
+                "Default / Classic Pixel",
+                SpeciesId::Bee,
+                10.0,
+                include_bytes!("../../assets/sprites/bee_sheet.png"),
             ),
         ];
 
@@ -1190,6 +1383,192 @@ impl AssetManager {
 
     pub fn accessory_image(&self, acc: AccessoryId) -> Option<&RgbaImage> {
         self.accessories.get(&acc)
+    }
+
+    fn load_props_and_interactions(&mut self) {
+        let litter_entries: &[(SpeciesId, &[u8])] = &[
+            (
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/props/litter_bunny.png"),
+            ),
+            (
+                SpeciesId::Cat,
+                include_bytes!("../../assets/sprites/props/litter_cat.png"),
+            ),
+            (
+                SpeciesId::Dog,
+                include_bytes!("../../assets/sprites/props/litter_dog.png"),
+            ),
+            (
+                SpeciesId::RedFox,
+                include_bytes!("../../assets/sprites/props/litter_red_fox.png"),
+            ),
+            (
+                SpeciesId::Frog,
+                include_bytes!("../../assets/sprites/props/litter_frog.png"),
+            ),
+            (
+                SpeciesId::Duck,
+                include_bytes!("../../assets/sprites/props/litter_duck.png"),
+            ),
+            (
+                SpeciesId::Parrot,
+                include_bytes!("../../assets/sprites/props/litter_parrot.png"),
+            ),
+            (
+                SpeciesId::Bee,
+                include_bytes!("../../assets/sprites/props/litter_bee.png"),
+            ),
+        ];
+        for (sp, bytes) in litter_entries {
+            if let Ok(img) = image::load_from_memory(bytes) {
+                self.litter_props.insert(sp.clone(), img.to_rgba8());
+            }
+        }
+
+        let grab_entries: &[(SpeciesId, &[u8])] = &[
+            (
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/interactions/grab_bunny.png"),
+            ),
+            (
+                SpeciesId::Cat,
+                include_bytes!("../../assets/sprites/interactions/grab_cat.png"),
+            ),
+            (
+                SpeciesId::Dog,
+                include_bytes!("../../assets/sprites/interactions/grab_dog.png"),
+            ),
+            (
+                SpeciesId::RedFox,
+                include_bytes!("../../assets/sprites/interactions/grab_red_fox.png"),
+            ),
+            (
+                SpeciesId::Frog,
+                include_bytes!("../../assets/sprites/interactions/grab_frog.png"),
+            ),
+            (
+                SpeciesId::Duck,
+                include_bytes!("../../assets/sprites/interactions/grab_duck.png"),
+            ),
+            (
+                SpeciesId::Parrot,
+                include_bytes!("../../assets/sprites/interactions/grab_parrot.png"),
+            ),
+            (
+                SpeciesId::Bee,
+                include_bytes!("../../assets/sprites/interactions/grab_bee.png"),
+            ),
+        ];
+        for (sp, bytes) in grab_entries {
+            if let Ok(img) = image::load_from_memory(bytes) {
+                self.cursor_grab_sprites.insert(sp.clone(), img.to_rgba8());
+            }
+        }
+
+        let chase_entries: &[(SpeciesId, &[u8])] = &[
+            (
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/interactions/chase_bunny.png"),
+            ),
+            (
+                SpeciesId::Cat,
+                include_bytes!("../../assets/sprites/interactions/chase_cat.png"),
+            ),
+            (
+                SpeciesId::Dog,
+                include_bytes!("../../assets/sprites/interactions/chase_dog.png"),
+            ),
+            (
+                SpeciesId::RedFox,
+                include_bytes!("../../assets/sprites/interactions/chase_red_fox.png"),
+            ),
+            (
+                SpeciesId::Frog,
+                include_bytes!("../../assets/sprites/interactions/chase_frog.png"),
+            ),
+            (
+                SpeciesId::Duck,
+                include_bytes!("../../assets/sprites/interactions/chase_duck.png"),
+            ),
+            (
+                SpeciesId::Parrot,
+                include_bytes!("../../assets/sprites/interactions/chase_parrot.png"),
+            ),
+            (
+                SpeciesId::Bee,
+                include_bytes!("../../assets/sprites/interactions/chase_bee.png"),
+            ),
+        ];
+        for (sp, bytes) in chase_entries {
+            if let Ok(img) = image::load_from_memory(bytes) {
+                self.cursor_chase_sprites.insert(sp.clone(), img.to_rgba8());
+            }
+        }
+
+        let use_entries: &[(SpeciesId, &[u8])] = &[
+            (
+                SpeciesId::Bunny,
+                include_bytes!("../../assets/sprites/interactions/litter_use_bunny.png"),
+            ),
+            (
+                SpeciesId::Cat,
+                include_bytes!("../../assets/sprites/interactions/litter_use_cat.png"),
+            ),
+            (
+                SpeciesId::Dog,
+                include_bytes!("../../assets/sprites/interactions/litter_use_dog.png"),
+            ),
+            (
+                SpeciesId::RedFox,
+                include_bytes!("../../assets/sprites/interactions/litter_use_red_fox.png"),
+            ),
+            (
+                SpeciesId::Frog,
+                include_bytes!("../../assets/sprites/interactions/litter_use_frog.png"),
+            ),
+            (
+                SpeciesId::Duck,
+                include_bytes!("../../assets/sprites/interactions/litter_use_duck.png"),
+            ),
+            (
+                SpeciesId::Parrot,
+                include_bytes!("../../assets/sprites/interactions/litter_use_parrot.png"),
+            ),
+            (
+                SpeciesId::Bee,
+                include_bytes!("../../assets/sprites/interactions/litter_use_bee.png"),
+            ),
+        ];
+        for (sp, bytes) in use_entries {
+            if let Ok(img) = image::load_from_memory(bytes) {
+                self.litter_use_sprites.insert(sp.clone(), img.to_rgba8());
+            }
+        }
+    }
+
+    pub fn litter_prop_image(&self, sp: &SpeciesId) -> Option<&RgbaImage> {
+        self.litter_props
+            .get(sp)
+            .or_else(|| self.litter_props.get(&SpeciesId::Bunny))
+    }
+
+    pub fn cursor_grab_image(&self, sp: &SpeciesId) -> Option<&RgbaImage> {
+        self.cursor_grab_sprites
+            .get(sp)
+            .or_else(|| self.cursor_grab_sprites.get(&SpeciesId::Bunny))
+    }
+
+    pub fn cursor_chase_image(&self, sp: &SpeciesId) -> Option<&RgbaImage> {
+        self.cursor_chase_sprites
+            .get(sp)
+            .or_else(|| self.cursor_chase_sprites.get(&SpeciesId::Bunny))
+    }
+
+    pub fn litter_use_image(&self, sp: &SpeciesId) -> Option<&RgbaImage> {
+        self.litter_use_sprites
+            .get(sp)
+            .or_else(|| self.litter_use_sprites.get(&SpeciesId::Bunny))
     }
 
     pub fn default_skin(&self) -> &LoadedSkin {
