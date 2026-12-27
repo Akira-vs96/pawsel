@@ -1140,3 +1140,301 @@ fn use_litter_full_lifecycle_and_fadeout() {
         "Litter prop must fade out and be removed after use"
     );
 }
+
+#[test]
+fn accessory_anchors_calibration_and_qa_sheet() {
+    use image::{Rgba, imageops};
+    use pawsel::assets::{
+        accessory_anchor_for_skin_id, animation_anchor_delta, mirror_anchor_x_64,
+        should_hide_accessory, species_base_anchors,
+    };
+
+    // Exact 64x64 horizontal mirroring
+    assert!((mirror_anchor_x_64(21.0, false) - 21.0).abs() < 1e-4);
+    assert!((mirror_anchor_x_64(21.0, true) - 43.0).abs() < 1e-4);
+    assert!((mirror_anchor_x_64(32.0, true) - 32.0).abs() < 1e-4);
+
+    // Hide Glasses / Backpack / Bowtie during Sleep; keep hats visible
+    for acc in [
+        AccessoryId::Glasses,
+        AccessoryId::Backpack,
+        AccessoryId::Bowtie,
+    ] {
+        assert!(should_hide_accessory(acc, AnimationKind::Sleep, false));
+        assert!(!should_hide_accessory(acc, AnimationKind::Idle, false));
+        assert!(!should_hide_accessory(acc, AnimationKind::Walk, false));
+    }
+    for acc in [
+        AccessoryId::WizardHat,
+        AccessoryId::StrawHat,
+        AccessoryId::Crown,
+    ] {
+        assert!(!should_hide_accessory(acc, AnimationKind::Sleep, false));
+        assert!(should_hide_accessory(acc, AnimationKind::Sleep, true));
+    }
+
+    let anims = [
+        AnimationKind::Idle,
+        AnimationKind::Walk,
+        AnimationKind::Jump,
+        AnimationKind::Eat,
+        AnimationKind::Sleep,
+        AnimationKind::Pet,
+    ];
+    for sp in SpeciesId::BUILTIN {
+        let base = species_base_anchors(&sp);
+        assert!(base.scale > 0.6 && base.scale < 1.3);
+        for anim in anims {
+            let delta = animation_anchor_delta(&sp, anim);
+            assert!(
+                delta.dx.is_finite()
+                    && delta.dy.is_finite()
+                    && delta.back_dx.is_finite()
+                    && delta.back_dy.is_finite()
+            );
+            for acc in AccessoryId::ALL {
+                if acc == AccessoryId::None {
+                    continue;
+                }
+                let a = accessory_anchor_for_skin_id(&sp, sp.default_skin_id(), acc, anim, true);
+                assert!((0.08..=0.92).contains(&a.rel_x));
+                assert!((0.05..=0.95).contains(&a.rel_y));
+                assert!((0.15..=0.80).contains(&a.rel_size));
+            }
+        }
+    }
+
+    let Some(out_dir) = std::env::var_os("PAWSEL_QA_DIR").map(PathBuf::from) else {
+        return;
+    };
+    fs::create_dir_all(&out_dir).unwrap();
+
+    let dir = unique_temp_dir("acc_qa");
+    let mgr = AssetManager::new(dir.clone());
+
+    let alpha_blit = |dst: &mut RgbaImage, src: &RgbaImage, ox: i32, oy: i32| {
+        for y in 0..src.height() {
+            for x in 0..src.width() {
+                let spx = *src.get_pixel(x, y);
+                if spx[3] == 0 {
+                    continue;
+                }
+                let dx = ox + x as i32;
+                let dy = oy + y as i32;
+                if dx < 0 || dy < 0 || dx >= dst.width() as i32 || dy >= dst.height() as i32 {
+                    continue;
+                }
+                let dpx = *dst.get_pixel(dx as u32, dy as u32);
+                let sa = spx[3] as f32 / 255.0;
+                let da = dpx[3] as f32 / 255.0;
+                let out_a = sa + da * (1.0 - sa);
+                if out_a <= 0.001 {
+                    continue;
+                }
+                let blend = |sc: u8, dc: u8| {
+                    ((sc as f32 * sa + dc as f32 * da * (1.0 - sa)) / out_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8
+                };
+                dst.put_pixel(
+                    dx as u32,
+                    dy as u32,
+                    Rgba([
+                        blend(spx[0], dpx[0]),
+                        blend(spx[1], dpx[1]),
+                        blend(spx[2], dpx[2]),
+                        (out_a * 255.0).round() as u8,
+                    ]),
+                );
+            }
+        }
+    };
+
+    let draw_crosshair = |dst: &mut RgbaImage, cx: i32, cy: i32, col: Rgba<u8>| {
+        for d in -2..=2 {
+            for (x, y) in [(cx + d, cy), (cx, cy + d)] {
+                if x >= 0 && y >= 0 && x < dst.width() as i32 && y < dst.height() as i32 {
+                    dst.put_pixel(x as u32, y as u32, col);
+                }
+            }
+        }
+    };
+
+    let render_cell = |sp: &SpeciesId,
+                       skin_id: &str,
+                       anim: AnimationKind,
+                       accs: &[AccessoryId],
+                       flip_right: bool,
+                       markers: bool|
+     -> RgbaImage {
+        let mut cell = RgbaImage::from_pixel(64, 64, Rgba([40, 46, 62, 255]));
+        let skin = mgr.get_skin_exact(skin_id).unwrap();
+        let mut pet = skin.extract_frame(anim, 0);
+        if flip_right {
+            pet = imageops::flip_horizontal(&pet);
+        }
+        alpha_blit(&mut cell, &pet, 0, 0);
+
+        for &acc in accs {
+            if should_hide_accessory(acc, anim, skin.is_retro) {
+                continue;
+            }
+            let Some(acc_img) = mgr.accessory_image(acc) else {
+                continue;
+            };
+            let anchor = accessory_anchor_for_skin_id(sp, skin_id, acc, anim, true);
+            let px_size = (64.0 * anchor.rel_size).round().max(4.0) as u32;
+            let mut scaled =
+                imageops::resize(acc_img, px_size, px_size, imageops::FilterType::Nearest);
+            let flip_u = if acc == AccessoryId::Backpack {
+                !flip_right
+            } else {
+                flip_right
+            };
+            if flip_u {
+                scaled = imageops::flip_horizontal(&scaled);
+            }
+            let cx = mirror_anchor_x_64(anchor.rel_x * 64.0, flip_right);
+            let cy = anchor.rel_y * 64.0;
+            alpha_blit(
+                &mut cell,
+                &scaled,
+                (cx - px_size as f32 * 0.5).round() as i32,
+                (cy - px_size as f32 * 0.5).round() as i32,
+            );
+        }
+
+        if markers {
+            let b = species_base_anchors(sp);
+            let d = animation_anchor_delta(sp, anim);
+            let (sdx, sdy) = if skin_id == "cat_tortoiseshell" {
+                match anim {
+                    AnimationKind::Idle => (-2.5, -2.5),
+                    AnimationKind::Walk => (1.0, 1.0),
+                    AnimationKind::Eat => (-1.0, -3.0),
+                    AnimationKind::Pet => (1.5, -3.5),
+                    _ => (0.0, 0.0),
+                }
+            } else {
+                (0.0, 0.0)
+            };
+            let ex = mirror_anchor_x_64(b.eyes.x + d.dx + sdx, flip_right).round() as i32;
+            let ey = (b.eyes.y + d.dy + sdy).round() as i32;
+            let bx = mirror_anchor_x_64(b.back.x + d.back_dx + sdx, flip_right).round() as i32;
+            let by = (b.back.y + d.back_dy + sdy).round() as i32;
+            draw_crosshair(&mut cell, ex, ey, Rgba([56, 238, 255, 255]));
+            draw_crosshair(&mut cell, bx, by, Rgba([244, 114, 182, 255]));
+        }
+        cell
+    };
+
+    let rows: Vec<(SpeciesId, &str)> = vec![
+        (SpeciesId::Bunny, "classic_white"),
+        (SpeciesId::Cat, "ginger_tabby"),
+        (SpeciesId::Cat, "cat_tortoiseshell"),
+        (SpeciesId::Dog, "golden_shiba"),
+        (SpeciesId::RedFox, "autumn_fox"),
+        (SpeciesId::Frog, "meadow_green"),
+        (SpeciesId::Duck, "sunny_yellow"),
+        (SpeciesId::Parrot, "emerald_parrot"),
+        (SpeciesId::Bee, "honey_bee"),
+    ];
+
+    // Sheet 1: Idle (L, R), Walk (L, R), Idle markers-only
+    let zoom = 2u32;
+    let tile = 64 * zoom;
+    let pad = 6u32;
+    let cols1 = 5u32;
+    let mut sheet1 = RgbaImage::from_pixel(
+        cols1 * (tile + pad) + pad,
+        rows.len() as u32 * (tile + pad) + pad,
+        Rgba([20, 24, 34, 255]),
+    );
+    for (ri, (sp, skin_id)) in rows.iter().enumerate() {
+        let combos = [
+            (
+                AnimationKind::Idle,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+                false,
+                false,
+            ),
+            (
+                AnimationKind::Idle,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+                true,
+                false,
+            ),
+            (
+                AnimationKind::Walk,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+                false,
+                false,
+            ),
+            (
+                AnimationKind::Walk,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+                true,
+                false,
+            ),
+            (AnimationKind::Idle, vec![], false, true),
+        ];
+        for (ci, (anim, accs, flip, markers)) in combos.iter().enumerate() {
+            let cell = render_cell(sp, skin_id, *anim, accs, *flip, *markers);
+            let scaled = imageops::resize(&cell, tile, tile, imageops::FilterType::Nearest);
+            let ox = (pad + ci as u32 * (tile + pad)) as i32;
+            let oy = (pad + ri as u32 * (tile + pad)) as i32;
+            alpha_blit(&mut sheet1, &scaled, ox, oy);
+        }
+    }
+    sheet1
+        .save(out_dir.join("qa_accessories_idle_walk.png"))
+        .unwrap();
+
+    // Sheet 2: WizardHat, StrawHat, Crown, Bowtie (Idle), Jump+Glasses+Backpack, Eat+G+B, Pet+G+B, Sleep+Hat+G+B
+    let cols2 = 8u32;
+    let mut sheet2 = RgbaImage::from_pixel(
+        cols2 * (tile + pad) + pad,
+        rows.len() as u32 * (tile + pad) + pad,
+        Rgba([20, 24, 34, 255]),
+    );
+    for (ri, (sp, skin_id)) in rows.iter().enumerate() {
+        let combos = [
+            (AnimationKind::Idle, vec![AccessoryId::WizardHat]),
+            (AnimationKind::Idle, vec![AccessoryId::StrawHat]),
+            (AnimationKind::Idle, vec![AccessoryId::Crown]),
+            (AnimationKind::Idle, vec![AccessoryId::Bowtie]),
+            (
+                AnimationKind::Jump,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+            ),
+            (
+                AnimationKind::Eat,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+            ),
+            (
+                AnimationKind::Pet,
+                vec![AccessoryId::Glasses, AccessoryId::Backpack],
+            ),
+            (
+                AnimationKind::Sleep,
+                vec![
+                    AccessoryId::Crown,
+                    AccessoryId::Glasses,
+                    AccessoryId::Backpack,
+                ],
+            ),
+        ];
+        for (ci, (anim, accs)) in combos.iter().enumerate() {
+            let cell = render_cell(sp, skin_id, *anim, accs, false, false);
+            let scaled = imageops::resize(&cell, tile, tile, imageops::FilterType::Nearest);
+            let ox = (pad + ci as u32 * (tile + pad)) as i32;
+            let oy = (pad + ri as u32 * (tile + pad)) as i32;
+            alpha_blit(&mut sheet2, &scaled, ox, oy);
+        }
+    }
+    sheet2
+        .save(out_dir.join("qa_accessories_all_states.png"))
+        .unwrap();
+
+    let _ = fs::remove_dir_all(&dir);
+}

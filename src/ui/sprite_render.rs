@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use crate::assets::{
     AccessoryId, AnimationKind, AssetManager, SpeciesId, accessory_anchor_for_skin_id,
+    mirror_anchor_x_64, should_hide_accessory,
 };
 use crate::sim::Facing;
 
@@ -193,10 +194,9 @@ pub fn draw_pet_with_accessory(
         );
     }
 
-    // Accessory overlay layer — unified anchor math for all skins (Classic Pixel, Multi-frame Bunny, Custom, and Retro V1)
-    if accessory != AccessoryId::None
+    // Accessory overlay layer — unified 64x64 landmark anchor math with proper mirroring
+    if !should_hide_accessory(accessory, anim, skin.is_retro)
         && let Some(acc_tex) = accessory_textures.get(&accessory)
-        && !(skin.is_retro && anim == AnimationKind::Sleep)
     {
         let anchor = accessory_anchor_for_skin_id(
             species,
@@ -205,20 +205,19 @@ pub fn draw_pet_with_accessory(
             anim,
             is_multiframe,
         );
-        let rel_x = if facing == Facing::Right {
-            1.0 - anchor.rel_x
-        } else {
-            anchor.rel_x
-        };
+        let rel_x = mirror_anchor_x_64(anchor.rel_x * 64.0, facing == Facing::Right) / 64.0;
         let acc_size = draw_rect.width().min(draw_rect.height()) * anchor.rel_size;
         let cx = draw_rect.left() + draw_rect.width() * rel_x;
         let cy = draw_rect.top() + draw_rect.height() * anchor.rel_y;
         let acc_rect = Rect::from_center_size(Pos2::new(cx, cy), Vec2::splat(acc_size));
-        let (au0, au1) = if facing == Facing::Right {
-            (1.0, 0.0)
+        // backpack.png has its shoulder strap on the RIGHT edge, so flip horizontally when
+        // facing LEFT so the strap wraps forward over the pet's shoulder.
+        let flip_u = if accessory == AccessoryId::Backpack {
+            facing != Facing::Right
         } else {
-            (0.0, 1.0)
+            facing == Facing::Right
         };
+        let (au0, au1) = if flip_u { (1.0, 0.0) } else { (0.0, 1.0) };
         paint_textured_quad(
             painter,
             acc_rect,
