@@ -4,8 +4,8 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, TextureHandle, Vec2,
 };
 
-use crate::assets::{AccessoryId, AssetManager, SpeciesId};
-use crate::sim::{Facing, ParticleKind, PetId, PetState, PetWorld, RectF};
+use crate::assets::{AccessoryId, AnimationKind, AssetManager, SpeciesId};
+use crate::sim::{LitterPhase, ParticleKind, PetId, PetState, PetWorld, RectF};
 use crate::ui::sprite_render;
 use crate::ui::theme;
 
@@ -49,9 +49,6 @@ pub fn render_overlay(
     skin_textures: &HashMap<String, (u64, TextureHandle)>,
     accessory_textures: &HashMap<AccessoryId, TextureHandle>,
     litter_prop_textures: &HashMap<SpeciesId, TextureHandle>,
-    cursor_grab_textures: &HashMap<SpeciesId, TextureHandle>,
-    cursor_chase_textures: &HashMap<SpeciesId, TextureHandle>,
-    litter_use_textures: &HashMap<SpeciesId, TextureHandle>,
     interaction: &mut OverlayInteraction,
     always_on_top: bool,
     dt: f32,
@@ -67,24 +64,32 @@ pub fn render_overlay(
             let screen = ui.max_rect();
             let painter = ui.painter();
 
-            // Draw active litter / pond / perch / beehive props
+            // Draw active empty litter / pond / perch / beehive props (pet renders separately in its active skin)
             for prop in &world.props {
                 let a = (prop.alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
                 if a == 0 {
                     continue;
                 }
-                let prop_rect =
+                let mut prop_rect =
                     Rect::from_min_size(Pos2::new(prop.x, prop.y), Vec2::splat(prop.size));
-                let tex_opt = if prop.interacting_scene {
-                    litter_use_textures
-                        .get(&prop.species)
-                        .or_else(|| litter_use_textures.get(&SpeciesId::Bunny))
-                } else {
-                    litter_prop_textures
-                        .get(&prop.species)
-                        .or_else(|| litter_prop_textures.get(&SpeciesId::Bunny))
-                };
-                if let Some(tex) = tex_opt {
+                if prop.interacting_scene
+                    && prop.hide_separate_pet
+                    && let Some(owner) = world.get_pet(prop.pet_id)
+                {
+                    let (sway_x, sway_y) = if owner.state == PetState::UseLitter {
+                        (
+                            (owner.anim_time * 12.0).sin() * 1.5,
+                            (owner.anim_time * 9.0).cos() * 0.6,
+                        )
+                    } else {
+                        ((owner.anim_time * 2.2).sin() * 0.9, 0.0)
+                    };
+                    prop_rect = prop_rect.translate(Vec2::new(sway_x, sway_y));
+                }
+                if let Some(tex) = litter_prop_textures
+                    .get(&prop.species)
+                    .or_else(|| litter_prop_textures.get(&SpeciesId::Bunny))
+                {
                     let tint = Color32::from_rgba_unmultiplied(255, 255, 255, a);
                     painter.image(
                         tex.id(),
@@ -106,10 +111,20 @@ pub fn render_overlay(
                 }
 
                 let size = pet.pixel_size(world.physics.scale);
-                let base_rect = Rect::from_min_size(Pos2::new(pet.x, pet.y), Vec2::splat(size));
+                let mut draw_base_rect =
+                    Rect::from_min_size(Pos2::new(pet.x, pet.y), Vec2::splat(size));
+                let mut draw_squash = pet.squash;
 
-                // Soft ground shadow (only when grounded & not wall-climbing / flying)
-                if pet.on_ground && pet.wall_climb_side.is_none() && !pet.species.is_flying_only() {
+                let seated_in_prop = (pet.state == PetState::UseLitter
+                    && pet.litter_phase == LitterPhase::Interacting)
+                    || (pet.state == PetState::Sleep && pet.sleep_at_home);
+
+                // Soft ground shadow (only when grounded & not seated on prop / wall-climbing / flying)
+                if pet.on_ground
+                    && !seated_in_prop
+                    && pet.wall_climb_side.is_none()
+                    && !pet.species.is_flying_only()
+                {
                     let shadow_rect = Rect::from_center_size(
                         Pos2::new(pet.x + size * 0.5, pet.y + size - 3.0),
                         Vec2::new(size * 0.52, (size * 0.12).max(4.0)),
@@ -121,61 +136,60 @@ pub fn render_overlay(
                     );
                 }
 
-                // Special interaction sprite: GrabCursor
-                if pet.state == PetState::GrabCursor
-                    && let Some(tex) = cursor_grab_textures
-                        .get(&pet.species)
-                        .or_else(|| cursor_grab_textures.get(&SpeciesId::Bunny))
+                if pet.state == PetState::UseLitter && pet.litter_phase == LitterPhase::Interacting
                 {
-                    let (u0, u1) = if pet.facing == Facing::Right {
-                        (1.0, 0.0)
-                    } else {
-                        (0.0, 1.0)
-                    };
-                    let uv = Rect::from_min_max(Pos2::new(u0, 0.0), Pos2::new(u1, 1.0));
-                    painter.image(tex.id(), base_rect, uv, Color32::WHITE);
-                    continue;
-                }
-
-                // Special interaction sprite: ChaseCursor reaching pose
-                if pet.state == PetState::ChaseCursor
-                    && pet.chase_reach_active
-                    && let Some(tex) = cursor_chase_textures
-                        .get(&pet.species)
-                        .or_else(|| cursor_chase_textures.get(&SpeciesId::Bunny))
-                {
-                    // For wall-climbing poses (Cat/Frog), the wall line is on the RIGHT edge in the sheet.
-                    let (u0, u1) = if let Some(side) = pet.wall_climb_side {
-                        if side == Facing::Left {
-                            (1.0, 0.0)
-                        } else {
-                            (0.0, 1.0)
-                        }
-                    } else if pet.facing == Facing::Right {
-                        (1.0, 0.0)
-                    } else {
-                        (0.0, 1.0)
-                    };
-                    let uv = Rect::from_min_max(Pos2::new(u0, 0.0), Pos2::new(u1, 1.0));
-                    painter.image(tex.id(), base_rect, uv, Color32::WHITE);
-                    continue;
+                    let dx = (pet.anim_time * 8.5).sin() * 1.5;
+                    let dy = -((pet.anim_time * 11.0).sin().abs()) * 1.2;
+                    draw_base_rect = draw_base_rect.translate(Vec2::new(dx, dy));
+                    draw_squash = (pet.squash * (0.90 + (pet.anim_time * 8.5).sin() * 0.04))
+                        .clamp(0.80, 1.05);
                 }
 
                 let skin = assets.get_skin(&pet.skin_id);
-                let has_4_jump = skin.clip(crate::assets::AnimationKind::Jump).frames >= 4;
+                let has_4_jump = skin.clip(AnimationKind::Jump).frames >= 4;
                 let (anim, forced_frame) = match pet.state {
                     PetState::Fly if pet.species == SpeciesId::Bee => {
                         if pet.bee_dash {
-                            (crate::assets::AnimationKind::Jump, None) // Dash/Swoop row 2
+                            (AnimationKind::Jump, None) // Dash/Swoop row 2
                         } else {
-                            (crate::assets::AnimationKind::Walk, None) // Cruising Fly row 1
+                            (AnimationKind::Walk, None) // Cruising Fly row 1
                         }
                     }
                     PetState::Fly if pet.species == SpeciesId::Parrot => {
-                        (crate::assets::AnimationKind::Jump, None) // Continuous Fly wing-flap loop
+                        (AnimationKind::Jump, None) // Continuous Fly wing-flap loop
                     }
+                    PetState::UseLitter => match pet.litter_phase {
+                        LitterPhase::Interacting => (AnimationKind::Idle, None),
+                        LitterPhase::Approaching | LitterPhase::Leaving => {
+                            if pet.species == SpeciesId::Parrot {
+                                (AnimationKind::Jump, None)
+                            } else {
+                                (AnimationKind::Walk, None)
+                            }
+                        }
+                    },
+                    PetState::ChaseCursor => {
+                        if matches!(pet.species, SpeciesId::Bee | SpeciesId::Parrot)
+                            || (pet.species == SpeciesId::Duck && pet.chase_reach_active)
+                            || pet.wall_climb_side.is_some()
+                        {
+                            (AnimationKind::Jump, None)
+                        } else if !pet.on_ground && has_4_jump {
+                            (
+                                AnimationKind::Jump,
+                                Some(sprite_render::jump_phase_frame(pet.vy, false, 0.0, false)),
+                            )
+                        } else {
+                            (AnimationKind::Play, None)
+                        }
+                    }
+                    PetState::GrabCursor => match pet.species {
+                        SpeciesId::Bee | SpeciesId::Parrot => (AnimationKind::Jump, None),
+                        SpeciesId::Frog => (AnimationKind::Idle, None),
+                        _ => (AnimationKind::Play, None),
+                    },
                     PetState::Jump if has_4_jump => (
-                        crate::assets::AnimationKind::Jump,
+                        AnimationKind::Jump,
                         Some(sprite_render::jump_phase_frame(
                             pet.vy,
                             pet.on_ground,
@@ -184,18 +198,18 @@ pub fn render_overlay(
                         )),
                     ),
                     PetState::Play if !pet.on_ground && has_4_jump => (
-                        crate::assets::AnimationKind::Jump,
+                        AnimationKind::Jump,
                         Some(sprite_render::jump_phase_frame(pet.vy, false, 0.0, false)),
                     ),
                     PetState::Dragged | PetState::Fall if has_4_jump => {
-                        (crate::assets::AnimationKind::Jump, Some(2))
+                        (AnimationKind::Jump, Some(2))
                     }
                     _ => (pet.state.animation(), None),
                 };
 
                 sprite_render::draw_pet_with_accessory(
                     painter,
-                    base_rect,
+                    draw_base_rect,
                     assets,
                     skin_textures,
                     accessory_textures,
@@ -205,10 +219,21 @@ pub fn render_overlay(
                     anim,
                     pet.facing,
                     pet.anim_time,
-                    pet.squash,
+                    draw_squash,
                     forced_frame,
                     false,
                 );
+
+                // Separate pixel-art mouse cursor overlay so GrabCursor always preserves the active skin
+                if pet.state == PetState::GrabCursor {
+                    sprite_render::draw_grabbed_pixel_cursor(
+                        painter,
+                        draw_base_rect,
+                        &pet.species,
+                        pet.facing,
+                        pet.anim_time,
+                    );
+                }
             }
 
             // Draw particles

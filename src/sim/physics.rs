@@ -1,6 +1,6 @@
 use crate::config::PhysicsConfig;
 
-use super::{Facing, Pet, PetState, SpeciesId, VirtualBounds};
+use super::{Facing, LitterPhase, Pet, PetState, SpeciesId, VirtualBounds};
 
 fn pet_ignores_gravity(pet: &Pet) -> bool {
     pet.state == PetState::Dragged
@@ -11,8 +11,9 @@ fn pet_ignores_gravity(pet: &Pet) -> bool {
         || (pet.state == PetState::ChaseCursor
             && (pet.species.can_fly()
                 || (pet.species == SpeciesId::Duck && pet.chase_reach_active)))
-        || (pet.state == PetState::UseLitter && pet.species.can_fly())
-        || (pet.state == PetState::Sleep && pet.species.can_fly() && pet.sleep_at_home)
+        || (pet.state == PetState::UseLitter
+            && (pet.species.can_fly() || pet.litter_phase == LitterPhase::Interacting))
+        || (pet.state == PetState::Sleep && pet.species.can_fly())
 }
 
 pub fn step_pet_physics(pet: &mut Pet, dt: f32, bounds: &VirtualBounds, physics: &PhysicsConfig) {

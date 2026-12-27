@@ -34,9 +34,6 @@ struct SharedState {
     skin_textures: HashMap<String, (u64, TextureHandle)>,
     accessory_textures: HashMap<AccessoryId, TextureHandle>,
     litter_prop_textures: HashMap<SpeciesId, TextureHandle>,
-    cursor_grab_textures: HashMap<SpeciesId, TextureHandle>,
-    cursor_chase_textures: HashMap<SpeciesId, TextureHandle>,
-    litter_use_textures: HashMap<SpeciesId, TextureHandle>,
     monitors: Vec<MonitorRect>,
     backend: SessionBackend,
     tray_available: bool,
@@ -136,9 +133,6 @@ impl PawselApp {
             skin_textures: HashMap::new(),
             accessory_textures: HashMap::new(),
             litter_prop_textures: HashMap::new(),
-            cursor_grab_textures: HashMap::new(),
-            cursor_chase_textures: HashMap::new(),
-            litter_use_textures: HashMap::new(),
             monitors,
             backend,
             tray_available: tray.available,
@@ -813,9 +807,6 @@ impl eframe::App for PawselApp {
                 skin_textures,
                 accessory_textures,
                 litter_prop_textures,
-                cursor_grab_textures,
-                cursor_chase_textures,
-                litter_use_textures,
                 ..
             } = &mut *shared;
             let overlay_actions = overlay::render_overlay(
@@ -825,9 +816,6 @@ impl eframe::App for PawselApp {
                 skin_textures,
                 accessory_textures,
                 litter_prop_textures,
-                cursor_grab_textures,
-                cursor_chase_textures,
-                litter_use_textures,
                 &mut self.overlay_interaction,
                 always_on_top,
                 dt,
@@ -1014,34 +1002,7 @@ fn upload_needed_textures(
             let size = [rgba.width() as usize, rgba.height() as usize];
             let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
             let tex = ctx.load_texture(format!("litter_{}", sp.slug()), img, opts);
-            shared.litter_prop_textures.insert(sp.clone(), tex);
-            uploaded = true;
-        }
-        if !shared.cursor_grab_textures.contains_key(&sp)
-            && let Some(rgba) = shared.assets.cursor_grab_image(&sp)
-        {
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            let tex = ctx.load_texture(format!("grab_{}", sp.slug()), img, opts);
-            shared.cursor_grab_textures.insert(sp.clone(), tex);
-            uploaded = true;
-        }
-        if !shared.cursor_chase_textures.contains_key(&sp)
-            && let Some(rgba) = shared.assets.cursor_chase_image(&sp)
-        {
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            let tex = ctx.load_texture(format!("chase_{}", sp.slug()), img, opts);
-            shared.cursor_chase_textures.insert(sp.clone(), tex);
-            uploaded = true;
-        }
-        if !shared.litter_use_textures.contains_key(&sp)
-            && let Some(rgba) = shared.assets.litter_use_image(&sp)
-        {
-            let size = [rgba.width() as usize, rgba.height() as usize];
-            let img = ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
-            let tex = ctx.load_texture(format!("litter_use_{}", sp.slug()), img, opts);
-            shared.litter_use_textures.insert(sp, tex);
+            shared.litter_prop_textures.insert(sp, tex);
             uploaded = true;
         }
     }

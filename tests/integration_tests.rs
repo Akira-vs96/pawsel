@@ -1142,6 +1142,163 @@ fn use_litter_full_lifecycle_and_fadeout() {
 }
 
 #[test]
+fn layered_litter_preserves_pet_visibility_except_bee_and_cursor_anchors_mirror() {
+    use pawsel::sim::{Facing, LitterPhase};
+    use pawsel::ui::sprite_render::pixel_cursor_anchor;
+
+    let bounds = VirtualBounds::from_local_size(1280.0, 720.0, 40.0);
+
+    // Non-Bee species stay visible (hide_separate_pet == false) in their own active skin
+    for (sp, skin_id) in [
+        (SpeciesId::Cat, "cat_tortoiseshell"),
+        (SpeciesId::RedFox, "arctic_fox"),
+        (SpeciesId::Parrot, "emerald_parrot"),
+    ] {
+        let mut world = PetWorld::new(PhysicsConfig::default(), 41);
+        let pid = world.spawn_pet(
+            sp.display_name(),
+            sp.clone(),
+            skin_id.to_string(),
+            AccessoryId::None,
+            &bounds,
+        );
+        {
+            let PetWorld {
+                pets, rng, props, ..
+            } = &mut world;
+            let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+            fsm::trigger_use_litter(pet, &bounds, 2.0, rng, props);
+        }
+        let mut saw_interacting = false;
+        for _ in 0..300 {
+            world.step(0.03, &bounds, None);
+            let p = world.get_pet(pid).unwrap();
+            if p.state == PetState::UseLitter && p.litter_phase == LitterPhase::Interacting {
+                saw_interacting = true;
+                assert_eq!(p.skin_id, skin_id);
+                let prop = world.props.iter().find(|pr| pr.pet_id == pid).unwrap();
+                assert!(
+                    !prop.hide_separate_pet,
+                    "{sp:?} must stay visible over empty prop so active skin is preserved"
+                );
+                break;
+            }
+        }
+        assert!(
+            saw_interacting,
+            "{sp:?} should reach UseLitter::Interacting"
+        );
+    }
+
+    // Bee hides inside the beehive during both UseLitter::Interacting and Sleep
+    {
+        let mut world = PetWorld::new(PhysicsConfig::default(), 43);
+        let bee_id = world.spawn_pet(
+            "Bee".to_string(),
+            SpeciesId::Bee,
+            "honey_bee".to_string(),
+            AccessoryId::None,
+            &bounds,
+        );
+        {
+            let PetWorld {
+                pets, rng, props, ..
+            } = &mut world;
+            let bee = pets.iter_mut().find(|p| p.id == bee_id).unwrap();
+            fsm::trigger_use_litter(bee, &bounds, 2.0, rng, props);
+        }
+        let mut bee_hid_litter = false;
+        for _ in 0..300 {
+            world.step(0.03, &bounds, None);
+            let p = world.get_pet(bee_id).unwrap();
+            if p.state == PetState::UseLitter && p.litter_phase == LitterPhase::Interacting {
+                let prop = world.props.iter().find(|pr| pr.pet_id == bee_id).unwrap();
+                assert!(prop.hide_separate_pet, "Bee should hide inside its hive");
+                bee_hid_litter = true;
+                break;
+            }
+        }
+        assert!(bee_hid_litter);
+
+        {
+            let PetWorld {
+                pets, rng, props, ..
+            } = &mut world;
+            let bee = pets.iter_mut().find(|p| p.id == bee_id).unwrap();
+            fsm::trigger_sleep_with_bounds(bee, &bounds, 2.0, rng, props);
+        }
+        let mut bee_hid_sleep = false;
+        for _ in 0..300 {
+            world.step(0.03, &bounds, None);
+            let p = world.get_pet(bee_id).unwrap();
+            if p.state == PetState::Sleep && p.sleep_at_home {
+                let prop = world
+                    .props
+                    .iter()
+                    .find(|pr| pr.pet_id == bee_id && pr.is_sleep_prop)
+                    .unwrap();
+                assert!(prop.hide_separate_pet, "Sleeping Bee should hide in hive");
+                bee_hid_sleep = true;
+                break;
+            }
+        }
+        assert!(bee_hid_sleep);
+    }
+
+    // Parrot stays visible sleeping on its perch
+    {
+        let mut world = PetWorld::new(PhysicsConfig::default(), 47);
+        let parrot_id = world.spawn_pet(
+            "Parrot".to_string(),
+            SpeciesId::Parrot,
+            "emerald_parrot".to_string(),
+            AccessoryId::None,
+            &bounds,
+        );
+        {
+            let PetWorld {
+                pets, rng, props, ..
+            } = &mut world;
+            let parrot = pets.iter_mut().find(|p| p.id == parrot_id).unwrap();
+            fsm::trigger_sleep_with_bounds(parrot, &bounds, 2.0, rng, props);
+        }
+        let mut parrot_visible_sleep = false;
+        for _ in 0..300 {
+            world.step(0.03, &bounds, None);
+            let p = world.get_pet(parrot_id).unwrap();
+            if p.state == PetState::Sleep && p.sleep_at_home {
+                let prop = world
+                    .props
+                    .iter()
+                    .find(|pr| pr.pet_id == parrot_id && pr.is_sleep_prop)
+                    .unwrap();
+                assert!(
+                    !prop.hide_separate_pet,
+                    "Sleeping Parrot must stay visible on its perch"
+                );
+                parrot_visible_sleep = true;
+                break;
+            }
+        }
+        assert!(parrot_visible_sleep);
+    }
+
+    // Grabbed pixel cursor anchors mirror symmetrically for every built-in species
+    for sp in SpeciesId::BUILTIN {
+        let left = pixel_cursor_anchor(&sp, Facing::Left);
+        let right = pixel_cursor_anchor(&sp, Facing::Right);
+        assert!(
+            ((left.0 + right.0) - 1.0).abs() < 1e-4,
+            "Cursor anchor X did not mirror for {sp:?}: left={left:?}, right={right:?}"
+        );
+        assert!(
+            (left.1 - right.1).abs() < 1e-4,
+            "Cursor anchor Y changed on flip for {sp:?}: left={left:?}, right={right:?}"
+        );
+    }
+}
+
+#[test]
 fn accessory_anchors_calibration_and_qa_sheet() {
     use image::{Rgba, imageops};
     use pawsel::assets::{

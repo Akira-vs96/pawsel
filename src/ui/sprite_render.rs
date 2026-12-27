@@ -277,6 +277,104 @@ pub fn draw_pet_with_accessory(
     }
 }
 
+pub fn pixel_cursor_anchor(species: &SpeciesId, facing: Facing) -> (f32, f32) {
+    let (rel_x_left, rel_y) = match species {
+        SpeciesId::Parrot | SpeciesId::Duck => (0.06, 0.46),
+        SpeciesId::Frog => (0.04, 0.46),
+        SpeciesId::Bee => (0.20, 0.70),
+        SpeciesId::Bunny
+        | SpeciesId::Cat
+        | SpeciesId::Dog
+        | SpeciesId::RedFox
+        | SpeciesId::Custom(_) => (0.16, 0.72),
+    };
+    let rel_x = if facing == Facing::Right {
+        1.0 - rel_x_left
+    } else {
+        rel_x_left
+    };
+    (rel_x, rel_y)
+}
+
+/// Draws a small crisp pixel-art mouse cursor held at the pet's paws / beak / tongue,
+/// mirrored horizontally with the pet's facing so it always preserves the pet's active skin.
+pub fn draw_grabbed_pixel_cursor(
+    painter: &egui::Painter,
+    base_rect: Rect,
+    species: &SpeciesId,
+    facing: Facing,
+    time_secs: f32,
+) {
+    let (ax, ay) = pixel_cursor_anchor(species, facing);
+    let wobble_x = (time_secs * 14.0).sin() * 1.4;
+    let wobble_y = (time_secs * 11.0).cos() * 1.0;
+    let tip = Pos2::new(
+        base_rect.left() + base_rect.width() * ax + wobble_x,
+        base_rect.top() + base_rect.height() * ay + wobble_y,
+    );
+
+    if *species == SpeciesId::Frog {
+        let mouth_rel_x = if facing == Facing::Right { 0.72 } else { 0.28 };
+        let mouth = Pos2::new(
+            base_rect.left() + base_rect.width() * mouth_rel_x,
+            base_rect.top() + base_rect.height() * 0.50,
+        );
+        let stroke_w = (base_rect.width() * 0.055).clamp(2.5, 5.5);
+        painter.line_segment(
+            [mouth, tip],
+            egui::Stroke::new(stroke_w + 1.5, Color32::from_rgb(138, 42, 76)),
+        );
+        painter.line_segment(
+            [mouth, tip],
+            egui::Stroke::new(stroke_w, Color32::from_rgb(244, 114, 152)),
+        );
+    }
+
+    const CURSOR_BMP: [&str; 14] = [
+        "#.........",
+        "##........",
+        "#W#.......",
+        "#WW#......",
+        "#WWW#.....",
+        "#WWWW#....",
+        "#WWWWW#...",
+        "#WWWWWW#..",
+        "#WWWWWS#..",
+        "#WW####...",
+        "#W#W#.....",
+        "##.#W#....",
+        "...#S#....",
+        "....##....",
+    ];
+
+    let p = (base_rect.width() / 44.0).clamp(1.3, 3.2);
+    let flip = facing == Facing::Right;
+    let cols = CURSOR_BMP[0].len() as f32;
+    let outline = Color32::from_rgb(20, 22, 32);
+    let fill = Color32::from_rgb(248, 250, 255);
+    let shade = Color32::from_rgb(198, 206, 220);
+
+    let ox = if flip { tip.x - cols * p } else { tip.x };
+    let oy = tip.y;
+
+    for (row, line) in CURSOR_BMP.iter().enumerate() {
+        for (col, ch) in line.chars().enumerate() {
+            let color = match ch {
+                '#' => outline,
+                'W' => fill,
+                'S' => shade,
+                _ => continue,
+            };
+            let draw_col = if flip { line.len() - 1 - col } else { col };
+            let r = Rect::from_min_size(
+                Pos2::new(ox + draw_col as f32 * p, oy + row as f32 * p),
+                Vec2::splat(p),
+            );
+            painter.rect_filled(r, CornerRadius::ZERO, color);
+        }
+    }
+}
+
 pub fn draw_pixel_heart(painter: &egui::Painter, center: Pos2, color: Color32) {
     let p = 2.0;
     let pattern: [&str; 5] = [".#.#.", "#####", "#####", ".###.", "..#.."];

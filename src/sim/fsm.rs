@@ -23,6 +23,44 @@ fn clear_special_flags(pet: &mut Pet) {
     pet.sleep_at_home = false;
 }
 
+/// Target `(pet.x, pet.y)` seating position inside/on top of each species' empty prop sprite.
+pub fn litter_spot_target(species: &SpeciesId, prop: &ActiveProp, size: f32) -> (f32, f32) {
+    match species {
+        SpeciesId::Cat => (
+            prop.x + prop.size * 0.46 - size * 0.5,
+            prop.y + prop.size * 0.78 - size,
+        ),
+        SpeciesId::Bunny | SpeciesId::Custom(_) => (
+            prop.x + prop.size * 0.50 - size * 0.5,
+            prop.y + prop.size * 0.80 - size,
+        ),
+        SpeciesId::Dog => (
+            prop.x + prop.size * 0.24 - size * 0.35,
+            prop.y + prop.size * 0.92 - size,
+        ),
+        SpeciesId::RedFox => (
+            prop.x + prop.size * 0.42 - size * 0.5,
+            prop.y + prop.size * 0.88 - size,
+        ),
+        SpeciesId::Frog => (
+            prop.x + prop.size * 0.44 - size * 0.5,
+            prop.y + prop.size * 0.76 - size,
+        ),
+        SpeciesId::Duck => (
+            prop.x + prop.size * 0.42 - size * 0.5,
+            prop.y + prop.size * 0.82 - size,
+        ),
+        SpeciesId::Parrot => (
+            prop.x + prop.size * 0.50 - size * 0.5,
+            prop.y + prop.size * 0.39 - size,
+        ),
+        SpeciesId::Bee => (
+            prop.x + prop.size * 0.62 - size * 0.5,
+            prop.y + prop.size * 0.60 - size * 0.5,
+        ),
+    }
+}
+
 pub fn trigger_pet(pet: &mut Pet, scale: f32, out: &mut Vec<Particle>) {
     clear_special_flags(pet);
     pet.state = PetState::Petting;
@@ -105,7 +143,7 @@ pub fn trigger_sleep_with_bounds(
             bounds.x + 10.0
         };
         let py = bounds.y + 4.0;
-        props.push(ActiveProp {
+        let prop = ActiveProp {
             pet_id: pet.id,
             species: pet.species.clone(),
             x: px,
@@ -116,8 +154,9 @@ pub fn trigger_sleep_with_bounds(
             is_sleep_prop: true,
             hide_separate_pet: false,
             interacting_scene: false,
-        });
-        pet.fly_target = Some((px + prop_size * 0.5 - size * 0.5, py + prop_size * 0.35));
+        };
+        pet.fly_target = Some(litter_spot_target(&pet.species, &prop, size));
+        props.push(prop);
         pet.sleep_at_home = false;
         pet.state_timer = 14.0;
     } else if pet.species == SpeciesId::Parrot {
@@ -127,7 +166,7 @@ pub fn trigger_sleep_with_bounds(
             bounds.y + 12.0,
             (bounds.floor_y - prop_size - 24.0).max(bounds.y + 12.0),
         );
-        props.push(ActiveProp {
+        let prop = ActiveProp {
             pet_id: pet.id,
             species: pet.species.clone(),
             x: px,
@@ -138,8 +177,9 @@ pub fn trigger_sleep_with_bounds(
             is_sleep_prop: true,
             hide_separate_pet: false,
             interacting_scene: false,
-        });
-        pet.fly_target = Some((px + prop_size * 0.5 - size * 0.5, py + prop_size * 0.08));
+        };
+        pet.fly_target = Some(litter_spot_target(&pet.species, &prop, size));
+        props.push(prop);
         pet.sleep_at_home = false;
         pet.state_timer = 14.0;
     }
@@ -265,7 +305,7 @@ pub fn trigger_use_litter(
         (x, y)
     };
 
-    props.push(ActiveProp {
+    let prop = ActiveProp {
         pet_id: pet.id,
         species: pet.species.clone(),
         x: px,
@@ -276,23 +316,20 @@ pub fn trigger_use_litter(
         is_sleep_prop: false,
         hide_separate_pet: false,
         interacting_scene: false,
-    });
+    };
+    let spot = litter_spot_target(&pet.species, &prop, size);
+    props.push(prop);
 
     pet.state = PetState::UseLitter;
     pet.litter_phase = LitterPhase::Approaching;
     pet.state_timer = 6.0;
     pet.idle_elapsed = 0.0;
     pet.litter_cooldown = rng.range_f32(35.0, 65.0);
-    pet.fly_target = Some((
-        px + prop_size * 0.5 - size * 0.5,
-        if pet.species == SpeciesId::Bee {
-            py + prop_size * 0.35
-        } else if pet.species == SpeciesId::Parrot {
-            py + prop_size * 0.08
-        } else {
-            (bounds.floor_y - size).max(bounds.y)
-        },
-    ));
+    pet.fly_target = Some(if pet.species.can_fly() {
+        spot
+    } else {
+        (spot.0, (bounds.floor_y - size).max(bounds.y))
+    });
 }
 
 pub fn begin_drag(pet: &mut Pet, cursor_x: f32, cursor_y: f32) {
@@ -566,10 +603,7 @@ pub fn step_pet_fsm(
             {
                 has_sleep_prop = true;
                 if !pet.sleep_at_home {
-                    let (tx, ty) = pet.fly_target.unwrap_or((
-                        prop.x + prop.size * 0.5 - size * 0.5,
-                        prop.y + prop.size * 0.25,
-                    ));
+                    let (tx, ty) = litter_spot_target(&pet.species, prop, size);
                     let dist = steer_flying_toward(pet, tx, ty, physics.walk_speed * 1.9, dt);
                     if dist < 22.0 {
                         pet.sleep_at_home = true;
@@ -577,11 +611,15 @@ pub fn step_pet_fsm(
                         pet.vy = 0.0;
                         pet.x = tx;
                         pet.y = ty;
-                        prop.hide_separate_pet = true;
+                        // Only Bee hides inside the beehive; Parrot stays visible sleeping on its perch
+                        prop.hide_separate_pet = pet.species == SpeciesId::Bee;
                         prop.interacting_scene = true;
                         pet.state_timer = pet.state_timer.max(6.0);
                     }
                 } else {
+                    let (tx, ty) = litter_spot_target(&pet.species, prop, size);
+                    pet.x = tx;
+                    pet.y = ty;
                     pet.vx = 0.0;
                     pet.vy = 0.0;
                     if pet.particle_cooldown <= 0.0 {
@@ -991,16 +1029,14 @@ fn step_use_litter(
         return;
     };
 
+    let spot = litter_spot_target(&pet.species, prop, size);
     match pet.litter_phase {
         LitterPhase::Approaching => {
-            let (tx, ty) = pet.fly_target.unwrap_or((
-                prop.x + prop.size * 0.5 - size * 0.5,
-                if pet.species.can_fly() {
-                    prop.y + prop.size * 0.25
-                } else {
-                    floor_pet_y
-                },
-            ));
+            let (tx, ty) = if pet.species.can_fly() {
+                spot
+            } else {
+                (spot.0, floor_pet_y)
+            };
             let arrived = if pet.species.can_fly() {
                 steer_flying_toward(pet, tx, ty, physics.walk_speed * 1.9, dt) < 22.0
             } else {
@@ -1021,16 +1057,22 @@ fn step_use_litter(
             if arrived || pet.state_timer <= 0.0 {
                 pet.vx = 0.0;
                 pet.vy = 0.0;
-                pet.x = tx;
-                pet.y = ty;
+                pet.x = spot.0;
+                pet.y = spot.1;
+                if pet.species == SpeciesId::Dog {
+                    pet.facing = Facing::Right;
+                }
                 prop.interacting_scene = true;
-                prop.hide_separate_pet = true;
+                // Only Bee hides inside the beehive; all other species render in their active skin layered with the empty prop
+                prop.hide_separate_pet = pet.species == SpeciesId::Bee;
                 pet.litter_phase = LitterPhase::Interacting;
                 pet.state_timer = 3.6;
                 pet.particle_cooldown = 0.2;
             }
         }
         LitterPhase::Interacting => {
+            pet.x = spot.0;
+            pet.y = spot.1;
             pet.vx = 0.0;
             pet.vy = 0.0;
             if pet.particle_cooldown <= 0.0 {
@@ -1060,6 +1102,9 @@ fn step_use_litter(
                 prop.interacting_scene = false;
                 prop.hide_separate_pet = false;
                 prop.fading_out = true;
+                if !pet.species.can_fly() && pet.y < floor_pet_y {
+                    pet.on_ground = false;
+                }
                 pet.litter_phase = LitterPhase::Leaving;
                 pet.state_timer = 1.6;
                 pet.facing = if pet.x < bounds.x + bounds.width * 0.5 {
