@@ -40,6 +40,7 @@ pub fn should_update_input_shape(
 
 #[cfg(target_os = "linux")]
 pub mod linux;
+pub mod single_instance;
 pub mod tray;
 #[cfg(target_os = "windows")]
 pub mod windows;

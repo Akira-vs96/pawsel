@@ -174,7 +174,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     let result = if enabled {
         let exe = std::env::current_exe()
             .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
-        let quoted = format!("\"{}\"", exe.display());
+        let quoted = format!("\"{}\" --background", exe.display());
         let data = to_wide(&quoted);
         let bytes = data.len() * 2;
         let rc = unsafe {

@@ -20,7 +20,8 @@ fn print_help() {
          \tpawsel [OPTIONS]\n\
          \n\
          OPTIONS:\n\
-         \t--open-manager           Open the Customization Manager on startup\n\
+         \t--open-manager           Open the Customization Manager on startup (default)\n\
+         \t--background             Start silently in the tray without opening the Manager\n\
          \t--assets-dir <PATH>      Override the Assets/Custom directory\n\
          \t--generate-assets <DIR>  Generate built-in PNG/JSON sprites and icons into <DIR>\n\
          \t--force-wayland          Use native Wayland backend instead of XWayland fallback\n\
@@ -38,7 +39,7 @@ fn main() -> eframe::Result<()> {
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut assets_dir: Option<PathBuf> = None;
-    let mut open_manager = false;
+    let mut open_manager = true;
     let mut force_wayland = false;
     let mut fps_log = false;
     let mut smoke_test_secs: Option<u64> = None;
@@ -55,6 +56,7 @@ fn main() -> eframe::Result<()> {
                 return Ok(());
             }
             "--open-manager" => open_manager = true,
+            "--background" | "--tray-only" | "--minimized" => open_manager = false,
             "--force-wayland" => force_wayland = true,
             "--fps-log" => fps_log = true,
             "--assets-dir" => {
@@ -91,6 +93,18 @@ fn main() -> eframe::Result<()> {
         }
         i += 1;
     }
+
+    let single_instance = if smoke_test_secs.is_none() {
+        match platform::single_instance::acquire(open_manager) {
+            platform::single_instance::SingleInstanceOutcome::Primary(guard) => Some(guard),
+            platform::single_instance::SingleInstanceOutcome::AlreadyRunningNotified => {
+                log::info!("Pawsel is already running; notified existing instance.");
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
 
     let backend = platform::detect_session_backend(force_wayland);
     let monitors = platform::list_monitors();
@@ -156,6 +170,7 @@ fn main() -> eframe::Result<()> {
         fps_log,
         smoke_test_secs,
         backend,
+        single_instance,
     };
 
     eframe::run_native(

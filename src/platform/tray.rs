@@ -1,5 +1,5 @@
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::assets::pixel_art;
 
@@ -66,6 +66,7 @@ impl TrayController {
 
         let mut builder = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
+            .with_menu_on_left_click(false)
             .with_tooltip("Pawsel — Desktop Pet");
         if let Some(ic) = icon {
             builder = builder.with_icon(ic);
@@ -99,27 +100,45 @@ impl TrayController {
 
     pub fn poll(&self) -> Option<TrayAction> {
         let receiver = MenuEvent::receiver();
-        let event = receiver.try_recv().ok()?;
-        let id = event.id.0.as_str();
-        if id == self.id_open {
-            Some(TrayAction::OpenManager)
-        } else if id == self.id_spawn {
-            Some(TrayAction::SpawnPet)
-        } else if id == self.id_toggle_visible {
-            Some(TrayAction::TogglePetsVisible)
-        } else if id == self.id_pet_all {
-            Some(TrayAction::PetAll)
-        } else if id == self.id_feed_all {
-            Some(TrayAction::FeedAll)
-        } else if id == self.id_sleep_all {
-            Some(TrayAction::SleepAll)
-        } else if id == self.id_pause {
-            Some(TrayAction::TogglePause)
-        } else if id == self.id_quit {
-            Some(TrayAction::Quit)
-        } else {
-            None
+        if let Ok(event) = receiver.try_recv() {
+            let id = event.id.0.as_str();
+            if id == self.id_open {
+                return Some(TrayAction::OpenManager);
+            } else if id == self.id_spawn {
+                return Some(TrayAction::SpawnPet);
+            } else if id == self.id_toggle_visible {
+                return Some(TrayAction::TogglePetsVisible);
+            } else if id == self.id_pet_all {
+                return Some(TrayAction::PetAll);
+            } else if id == self.id_feed_all {
+                return Some(TrayAction::FeedAll);
+            } else if id == self.id_sleep_all {
+                return Some(TrayAction::SleepAll);
+            } else if id == self.id_pause {
+                return Some(TrayAction::TogglePause);
+            } else if id == self.id_quit {
+                return Some(TrayAction::Quit);
+            }
         }
+
+        let icon_rx = TrayIconEvent::receiver();
+        while let Ok(ev) = icon_rx.try_recv() {
+            match ev {
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                }
+                | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                } => {
+                    return Some(TrayAction::OpenManager);
+                }
+                _ => {}
+            }
+        }
+        None
     }
 }
 

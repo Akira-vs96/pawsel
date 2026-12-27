@@ -9,8 +9,9 @@ use eframe::egui::{
 use raw_window_handle::HasWindowHandle;
 
 use crate::assets::watcher::{AssetWatcher, HotReloadEvent};
-use crate::assets::{AccessoryId, AssetManager, SpeciesId};
+use crate::assets::{AccessoryId, AssetManager, SpeciesId, pixel_art};
 use crate::config::{AppConfig, MonitorSelection, SavedPetEntry};
+use crate::platform::single_instance::SingleInstanceGuard;
 use crate::platform::tray::{TrayAction, TrayController};
 use crate::platform::{self, ClickThroughController, SessionBackend};
 use crate::sim::{MonitorRect, PetWorld, RectF, VirtualBounds, fsm, physics};
@@ -24,6 +25,7 @@ pub struct AppOptions {
     pub fps_log: bool,
     pub smoke_test_secs: Option<u64>,
     pub backend: SessionBackend,
+    pub single_instance: Option<SingleInstanceGuard>,
 }
 
 struct SharedState {
@@ -48,10 +50,12 @@ pub struct PawselApp {
     shared: Arc<Mutex<SharedState>>,
     config_path: PathBuf,
     watcher: AssetWatcher,
+    single_instance: Option<SingleInstanceGuard>,
     tray: TrayController,
     click_through: ClickThroughController,
     overlay_interaction: OverlayInteraction,
     show_manager: bool,
+    manager_icon: Arc<egui::IconData>,
     last_always_on_top_cmd: Option<bool>,
     should_quit: bool,
     last_frame: Instant,
@@ -107,6 +111,12 @@ impl PawselApp {
 
         let tray = TrayController::new();
         let show_manager = opts.open_manager || !tray.available;
+        let icon_img = pixel_art::generate_app_icon(64);
+        let manager_icon = Arc::new(egui::IconData {
+            rgba: icon_img.into_raw(),
+            width: 64,
+            height: 64,
+        });
         let now = Instant::now();
 
         log::info!(
@@ -147,10 +157,12 @@ impl PawselApp {
             shared,
             config_path,
             watcher,
+            single_instance: opts.single_instance,
             tray,
             click_through: ClickThroughController::new(),
             overlay_interaction: OverlayInteraction::default(),
             show_manager,
+            manager_icon,
             last_always_on_top_cmd: None,
             should_quit: false,
             last_frame: now,
@@ -199,6 +211,7 @@ impl PawselApp {
     fn focus_or_open_manager(&mut self, ctx: &egui::Context) {
         let mgr_id = ViewportId::from_hash_of("pawsel_manager");
         if self.show_manager {
+            ctx.send_viewport_cmd_to(mgr_id, ViewportCommand::Visible(true));
             ctx.send_viewport_cmd_to(mgr_id, ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd_to(mgr_id, ViewportCommand::Focus);
         } else {
@@ -802,6 +815,13 @@ impl eframe::App for PawselApp {
         }
 
         self.handle_tray_actions(&ctx, &mut shared);
+        if self
+            .single_instance
+            .as_ref()
+            .is_some_and(SingleInstanceGuard::take_activation_request)
+        {
+            self.focus_or_open_manager(&ctx);
+        }
         self.handle_hot_reload(&mut shared);
         if self.should_quit {
             self.persist_config(&mut shared);
@@ -879,7 +899,8 @@ impl eframe::App for PawselApp {
                 .with_inner_size([1040.0, 680.0])
                 .with_min_inner_size([820.0, 520.0])
                 .with_decorations(true)
-                .with_transparent(false);
+                .with_transparent(false)
+                .with_icon(Arc::clone(&self.manager_icon));
 
             let shared_ref = Arc::clone(&self.shared);
             ctx.show_viewport_deferred(mgr_id, builder, move |mgr_ui, _class| {

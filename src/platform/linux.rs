@@ -426,7 +426,7 @@ pub fn set_autostart(enabled: bool) -> Result<(), String> {
     let exe = std::env::current_exe()
         .map_err(|e| format!("Failed to resolve current executable: {e}"))?;
     let content = format!(
-        "[Desktop Entry]\nType=Application\nName=Pawsel\nComment=Cross-platform pixel-art desktop pet companion\nExec=\"{}\"\nIcon=pawsel\nTerminal=false\nCategories=Utility;Game;\nX-GNOME-Autostart-enabled=true\n",
+        "[Desktop Entry]\nType=Application\nName=Pawsel\nComment=Cross-platform pixel-art desktop pet companion\nExec=\"{}\" --background\nIcon=pawsel\nTerminal=false\nCategories=Utility;Game;\nX-GNOME-Autostart-enabled=true\n",
         exe.display()
     );
     fs::write(&path, content).map_err(|e| format!("Failed to write autostart file: {e}"))?;

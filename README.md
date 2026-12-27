@@ -88,7 +88,8 @@ sudo apt-get install libgl1-mesa-dev libx11-dev libxfixes-dev libxext-dev \
 ## CLI Options
 
 ```text
---open-manager           Open the Customization Manager on startup
+--open-manager           Open the Customization Manager on startup (default)
+--background             Start silently in the tray without opening the Manager
 --assets-dir <PATH>      Override the Assets/Custom directory
 --generate-assets <DIR>  Generate built-in PNG/JSON sprites and icons into <DIR>
 --force-wayland          Use native Wayland backend instead of XWayland fallback
