@@ -149,6 +149,22 @@ pub fn global_cursor_pos() -> Option<(f32, f32)> {
     }
 }
 
+pub fn set_cursor_pos(x: i32, y: i32) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        windows::set_cursor_pos(x, y)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux::set_cursor_pos(x, y)
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+    {
+        let _ = (x, y);
+        false
+    }
+}
+
 pub fn open_folder(path: &Path) -> Result<(), String> {
     std::fs::create_dir_all(path)
         .map_err(|e| format!("Failed to create folder {}: {e}", path.display()))?;
@@ -259,12 +275,23 @@ impl ClickThroughController {
         handle: RawWindowHandle,
         pixels_per_point: f32,
     ) -> Option<(f32, f32)> {
+        self.query_cursor_local_and_buttons(handle, pixels_per_point)
+            .map(|(x, y, _)| (x, y))
+    }
+
+    /// Queries the OS pointer position in logical coordinates relative to the overlay window,
+    /// along with whether any primary/secondary/middle mouse button is currently held down.
+    pub fn query_cursor_local_and_buttons(
+        &self,
+        handle: RawWindowHandle,
+        pixels_per_point: f32,
+    ) -> Option<(f32, f32, bool)> {
         let scale = pixels_per_point.max(0.5);
         #[cfg(target_os = "linux")]
         {
             self.inner
-                .query_cursor_local(handle)
-                .map(|(px, py)| (px / scale, py / scale))
+                .query_cursor_local_and_buttons(handle)
+                .map(|(px, py, btn)| (px / scale, py / scale, btn))
         }
         #[cfg(target_os = "windows")]
         {
@@ -272,7 +299,9 @@ impl ClickThroughController {
                 windows::global_cursor_pos(),
                 self.inner.window_origin_physical(handle),
             ) {
-                (Some((gx, gy)), Some((ox, oy))) => Some(((gx - ox) / scale, (gy - oy) / scale)),
+                (Some((gx, gy)), Some((ox, oy))) => {
+                    Some(((gx - ox) / scale, (gy - oy) / scale, false))
+                }
                 _ => None,
             }
         }
@@ -280,6 +309,36 @@ impl ClickThroughController {
         {
             let _ = (handle, scale);
             None
+        }
+    }
+
+    /// Warps the real OS cursor to logical coordinates relative to the overlay window.
+    pub fn warp_cursor_local(
+        &self,
+        handle: RawWindowHandle,
+        local_x_logical: f32,
+        local_y_logical: f32,
+        pixels_per_point: f32,
+    ) -> bool {
+        let scale = pixels_per_point.max(0.5);
+        #[cfg(target_os = "linux")]
+        {
+            self.inner
+                .warp_cursor_local(handle, local_x_logical * scale, local_y_logical * scale)
+        }
+        #[cfg(target_os = "windows")]
+        {
+            let Some((ox, oy)) = self.inner.window_origin_physical(handle) else {
+                return false;
+            };
+            let gx = (ox + local_x_logical * scale).round() as i32;
+            let gy = (oy + local_y_logical * scale).round() as i32;
+            windows::set_cursor_pos(gx, gy)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "linux")))]
+        {
+            let _ = (handle, local_x_logical, local_y_logical, scale);
+            false
         }
     }
 

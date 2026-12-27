@@ -1082,14 +1082,71 @@ fn cursor_chase_grab_and_release_per_species() {
     };
     world.step(0.03, &bounds, Some((cx, cy)));
     assert_eq!(world.get_pet(pid).unwrap().state, PetState::GrabCursor);
-    // Sudden large cursor flick -> release immediately
-    world.step(0.03, &bounds, Some((cx + 300.0, cy)));
-    world.step(0.03, &bounds, Some((cx + 600.0, cy)));
+    let first_warp = world
+        .desired_cursor_warp
+        .expect("GrabCursor must emit desired_cursor_warp");
+    // Next frame keeps cursor at the warped position -> pet keeps dragging it away
+    world.step(0.03, &bounds, Some(first_warp));
+    assert_eq!(world.get_pet(pid).unwrap().state, PetState::GrabCursor);
+    let second_warp = world
+        .desired_cursor_warp
+        .expect("GrabCursor must keep updating desired_cursor_warp");
+    assert_ne!(
+        first_warp, second_warp,
+        "Pet should drag the OS cursor to a new position"
+    );
+    // Sudden large user pull (> GRAB_RESISTANCE_THRESHOLD_PX) -> release immediately
+    world.step(0.03, &bounds, Some((second_warp.0 + 120.0, second_warp.1)));
     assert_ne!(
         world.get_pet(pid).unwrap().state,
         PetState::GrabCursor,
-        "Fast mouse movement must release GrabCursor"
+        "User pulling mouse past resistance threshold must release GrabCursor"
     );
+    assert!(
+        world.desired_cursor_warp.is_none(),
+        "desired_cursor_warp must clear on release"
+    );
+
+    // Timeout (2.5–3.5s) must auto-release GrabCursor even if user does not resist
+    let p_timeout = {
+        let PetWorld { pets, rng, .. } = &mut world;
+        let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+        fsm::trigger_chase_cursor(pet, rng);
+        (pet.x + 32.0, pet.y + 32.0)
+    };
+    world.step(0.03, &bounds, Some(p_timeout));
+    assert_eq!(world.get_pet(pid).unwrap().state, PetState::GrabCursor);
+    let mut released_by_timeout = false;
+    for _ in 0..160 {
+        let cur = world.desired_cursor_warp.unwrap_or((cx, cy));
+        world.step(0.03, &bounds, Some(cur));
+        if world.get_pet(pid).unwrap().state != PetState::GrabCursor {
+            released_by_timeout = true;
+            break;
+        }
+    }
+    assert!(
+        released_by_timeout,
+        "GrabCursor must auto-release after max hold duration"
+    );
+
+    // Esc / mouse click force_release_grab must immediately release GrabCursor
+    let p_esc = {
+        let PetWorld { pets, rng, .. } = &mut world;
+        let pet = pets.iter_mut().find(|p| p.id == pid).unwrap();
+        fsm::trigger_chase_cursor(pet, rng);
+        (pet.x + 32.0, pet.y + 32.0)
+    };
+    world.step(0.03, &bounds, Some(p_esc));
+    assert_eq!(world.get_pet(pid).unwrap().state, PetState::GrabCursor);
+    let cur = world.desired_cursor_warp.unwrap_or((cx, cy));
+    world.step_with_input(0.03, &bounds, Some(cur), true);
+    assert_ne!(
+        world.get_pet(pid).unwrap().state,
+        PetState::GrabCursor,
+        "Esc or mouse click must immediately release GrabCursor"
+    );
+    assert!(world.desired_cursor_warp.is_none());
 }
 
 #[test]

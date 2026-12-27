@@ -6,8 +6,8 @@ use x11rb::connection::Connection;
 use x11rb::protocol::randr;
 use x11rb::protocol::shape::{self, SK};
 use x11rb::protocol::xproto::{
-    AtomEnum, ClientMessageEvent, ClipOrdering, ConnectionExt as XProtoExt, EventMask, Rectangle,
-    Window,
+    AtomEnum, ClientMessageEvent, ClipOrdering, ConnectionExt as XProtoExt, EventMask, KeyButMask,
+    Rectangle, Window,
 };
 use x11rb::rust_connection::RustConnection;
 
@@ -157,6 +157,21 @@ pub fn global_cursor_pos() -> Option<(f32, f32)> {
     Some((reply.root_x as f32, reply.root_y as f32))
 }
 
+#[allow(dead_code)]
+pub fn set_cursor_pos(x: i32, y: i32) -> bool {
+    let Ok((conn, screen_num)) = x11rb::connect(None) else {
+        return false;
+    };
+    let root = conn.setup().roots[screen_num].root;
+    let dx = x.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+    let dy = y.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
+    let ok = conn
+        .warp_pointer(x11rb::NONE, root, 0, 0, 0, 0, dx, dy)
+        .is_ok();
+    let _ = conn.flush();
+    ok
+}
+
 pub struct X11OverlayHelper {
     conn: Option<RustConnection>,
     root: Window,
@@ -201,10 +216,42 @@ impl X11OverlayHelper {
     }
 
     pub fn query_cursor_local(&self, handle: RawWindowHandle) -> Option<(f32, f32)> {
+        self.query_cursor_local_and_buttons(handle)
+            .map(|(x, y, _)| (x, y))
+    }
+
+    pub fn query_cursor_local_and_buttons(
+        &self,
+        handle: RawWindowHandle,
+    ) -> Option<(f32, f32, bool)> {
         let win = extract_x11_window(handle)?;
         let conn = self.conn.as_ref()?;
         let reply = conn.query_pointer(win).ok()?.reply().ok()?;
-        Some((reply.win_x as f32, reply.win_y as f32))
+        let buttons_down = reply
+            .mask
+            .intersects(KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3);
+        Some((reply.win_x as f32, reply.win_y as f32, buttons_down))
+    }
+
+    pub fn warp_cursor_local(
+        &self,
+        handle: RawWindowHandle,
+        local_x_phys: f32,
+        local_y_phys: f32,
+    ) -> bool {
+        let Some(win) = extract_x11_window(handle) else {
+            return false;
+        };
+        let Some(conn) = self.conn.as_ref() else {
+            return false;
+        };
+        let dx = local_x_phys.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let dy = local_y_phys.round().clamp(i16::MIN as f32, i16::MAX as f32) as i16;
+        let ok = conn
+            .warp_pointer(x11rb::NONE, win, 0, 0, 0, 0, dx, dy)
+            .is_ok();
+        let _ = conn.flush();
+        ok
     }
 
     pub fn apply_ewmh_hints(&mut self, handle: RawWindowHandle, always_on_top: bool) {

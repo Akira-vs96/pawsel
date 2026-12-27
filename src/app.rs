@@ -682,8 +682,13 @@ impl PawselApp {
             }
         }
 
-        let full_interactive =
-            shared.pets_visible && self.overlay_interaction.dragging_pet.is_some();
+        let full_interactive = shared.pets_visible
+            && (self.overlay_interaction.dragging_pet.is_some()
+                || shared
+                    .world
+                    .pets
+                    .iter()
+                    .any(|p| p.state == crate::sim::PetState::GrabCursor));
         let cursor = ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y)));
         let vp_size = ctx.input(|i| i.viewport_rect().size());
         let ppp = ctx.pixels_per_point();
@@ -749,11 +754,19 @@ impl eframe::App for PawselApp {
         let local_bounds = self.current_local_bounds(Some((vp_size.x, vp_size.y)));
         self.last_window_bounds = Some(local_bounds.clone());
         let ppp = ctx.pixels_per_point();
-        let os_cursor = frame
-            .window_handle()
-            .ok()
-            .and_then(|wh| self.click_through.query_cursor_local(wh.as_raw(), ppp));
-        let cursor = os_cursor.or_else(|| ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y))));
+        let os_cursor_info = frame.window_handle().ok().and_then(|wh| {
+            self.click_through
+                .query_cursor_local_and_buttons(wh.as_raw(), ppp)
+        });
+        let os_mouse_button_down = os_cursor_info.is_some_and(|(_, _, btn)| btn);
+        let cursor = os_cursor_info
+            .map(|(x, y, _)| (x, y))
+            .or_else(|| ctx.input(|i| i.pointer.hover_pos().map(|p| (p.x, p.y))));
+        let esc_or_click = ctx.input(|i| {
+            i.key_pressed(egui::Key::Escape)
+                || i.pointer.primary_pressed()
+                || i.pointer.secondary_pressed()
+        }) || os_mouse_button_down;
 
         let shared_arc = Arc::clone(&self.shared);
         let mut shared = shared_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -797,7 +810,27 @@ impl eframe::App for PawselApp {
         }
 
         self.ensure_textures(&ctx, &mut shared);
-        shared.world.step(dt, &local_bounds, cursor);
+        let was_grabbing = shared
+            .world
+            .pets
+            .iter()
+            .any(|p| p.state == crate::sim::PetState::GrabCursor);
+        shared
+            .world
+            .step_with_input(dt, &local_bounds, cursor, esc_or_click);
+
+        // Actually drag the real OS cursor during GrabCursor (pointer warping with anti-trap)
+        if let Some((wx, wy)) = shared.world.desired_cursor_warp
+            && let Ok(wh) = frame.window_handle()
+        {
+            let warped = self
+                .click_through
+                .warp_cursor_local(wh.as_raw(), wx, wy, ppp);
+            if !warped {
+                shared.world.force_release_all_grabs();
+            }
+        }
+        let suppress_pointer_press = was_grabbing && esc_or_click;
 
         if shared.pets_visible {
             let always_on_top = shared.config.system.always_on_top;
@@ -818,6 +851,7 @@ impl eframe::App for PawselApp {
                 litter_prop_textures,
                 &mut self.overlay_interaction,
                 always_on_top,
+                suppress_pointer_press,
                 dt,
             );
             if !overlay_actions.is_empty() {

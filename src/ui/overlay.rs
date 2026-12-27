@@ -51,6 +51,7 @@ pub fn render_overlay(
     litter_prop_textures: &HashMap<SpeciesId, TextureHandle>,
     interaction: &mut OverlayInteraction,
     always_on_top: bool,
+    suppress_pointer_press: bool,
     dt: f32,
 ) -> Vec<OverlayAction> {
     let ctx = root_ui.ctx().clone();
@@ -183,11 +184,18 @@ pub fn render_overlay(
                             (AnimationKind::Play, None)
                         }
                     }
-                    PetState::GrabCursor => match pet.species {
-                        SpeciesId::Bee | SpeciesId::Parrot => (AnimationKind::Jump, None),
-                        SpeciesId::Frog => (AnimationKind::Idle, None),
-                        _ => (AnimationKind::Play, None),
-                    },
+                    PetState::GrabCursor => {
+                        if matches!(pet.species, SpeciesId::Bee | SpeciesId::Parrot) {
+                            (AnimationKind::Jump, None)
+                        } else if !pet.on_ground && has_4_jump {
+                            (
+                                AnimationKind::Jump,
+                                Some(sprite_render::jump_phase_frame(pet.vy, false, 0.0, false)),
+                            )
+                        } else {
+                            (AnimationKind::Play, None)
+                        }
+                    }
                     PetState::Jump if has_4_jump => (
                         AnimationKind::Jump,
                         Some(sprite_render::jump_phase_frame(
@@ -223,17 +231,6 @@ pub fn render_overlay(
                     forced_frame,
                     false,
                 );
-
-                // Separate pixel-art mouse cursor overlay so GrabCursor always preserves the active skin
-                if pet.state == PetState::GrabCursor {
-                    sprite_render::draw_grabbed_pixel_cursor(
-                        painter,
-                        draw_base_rect,
-                        &pet.species,
-                        pet.facing,
-                        pet.anim_time,
-                    );
-                }
             }
 
             // Draw particles
@@ -306,10 +303,12 @@ pub fn render_overlay(
 
             // Pointer interaction on pets
             let pointer_pos = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
-            let primary_pressed = ctx.input(|i| i.pointer.primary_pressed());
+            let primary_pressed =
+                !suppress_pointer_press && ctx.input(|i| i.pointer.primary_pressed());
             let primary_down = ctx.input(|i| i.pointer.primary_down());
             let primary_released = ctx.input(|i| i.pointer.primary_released());
-            let secondary_pressed = ctx.input(|i| i.pointer.secondary_pressed());
+            let secondary_pressed =
+                !suppress_pointer_press && ctx.input(|i| i.pointer.secondary_pressed());
 
             if primary_pressed && let Some(pos) = pointer_pos {
                 let in_menu = interaction

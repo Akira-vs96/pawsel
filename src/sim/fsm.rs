@@ -16,11 +16,66 @@ fn release_pet_prop(pet_id: PetId, props: &mut [ActiveProp]) {
     }
 }
 
+/// Displacement beyond which the pet immediately releases the OS cursor (anti-trap).
+pub const GRAB_RESISTANCE_THRESHOLD_PX: f32 = 36.0;
+
+/// Normalized `(rel_x, rel_y)` grab anchor at the pet's paws / beak / tongue,
+/// mirrored horizontally when facing right.
+pub fn cursor_grab_anchor(species: &SpeciesId, facing: Facing) -> (f32, f32) {
+    let (rel_x_left, rel_y) = match species {
+        SpeciesId::Parrot | SpeciesId::Duck => (0.06, 0.46),
+        SpeciesId::Frog => (0.04, 0.46),
+        SpeciesId::Bee => (0.20, 0.70),
+        SpeciesId::Bunny
+        | SpeciesId::Cat
+        | SpeciesId::Dog
+        | SpeciesId::RedFox
+        | SpeciesId::Custom(_) => (0.16, 0.72),
+    };
+    let rel_x = if facing == Facing::Right {
+        1.0 - rel_x_left
+    } else {
+        rel_x_left
+    };
+    (rel_x, rel_y)
+}
+
+fn pick_grab_runaway_target(
+    pet: &Pet,
+    bounds: &VirtualBounds,
+    size: f32,
+    rng: &mut Rng,
+) -> (f32, f32) {
+    let left_x = bounds.x + 28.0;
+    let right_x = (bounds.right() - size - 28.0).max(left_x);
+    if pet.species.can_fly() {
+        let go_right = pet.x + size * 0.5 < bounds.x + bounds.width * 0.5;
+        let tx = if go_right {
+            rng.range_f32((bounds.x + bounds.width * 0.65).min(right_x), right_x)
+        } else {
+            rng.range_f32(left_x, (bounds.x + bounds.width * 0.35).max(left_x))
+        };
+        let min_y = bounds.y + 28.0;
+        let max_y = (bounds.floor_y - size - 48.0).max(min_y);
+        let ty = rng.range_f32(min_y, max_y);
+        (tx, ty)
+    } else {
+        let floor_y = (bounds.floor_y - size).max(bounds.y);
+        let tx = if (pet.x - left_x).abs() >= (right_x - pet.x).abs() {
+            left_x
+        } else {
+            right_x
+        };
+        (tx, floor_y)
+    }
+}
+
 fn clear_special_flags(pet: &mut Pet) {
     pet.wall_climb_side = None;
     pet.chase_reach_active = false;
     pet.bee_dash = false;
     pet.sleep_at_home = false;
+    pet.last_warped_pos = None;
 }
 
 /// Target `(pet.x, pet.y)` seating position inside/on top of each species' empty prop sprite.
@@ -405,6 +460,8 @@ pub fn step_pet_fsm(
     physics: &PhysicsConfig,
     cursor: Option<(f32, f32)>,
     cursor_speed: f32,
+    force_release_grab: bool,
+    any_pet_grabbing: &mut bool,
     props: &mut Vec<ActiveProp>,
     rng: &mut Rng,
     out: &mut Vec<Particle>,
@@ -750,28 +807,108 @@ pub fn step_pet_fsm(
             }
         }
         PetState::ChaseCursor => {
-            step_chase_cursor(pet, dt, bounds, physics, cursor, rng, out);
+            step_chase_cursor(pet, dt, bounds, physics, cursor, any_pet_grabbing, rng, out);
         }
         PetState::GrabCursor => {
+            let _ = cursor_speed;
             pet.idle_elapsed = 0.0;
             let Some((cx, cy)) = cursor else {
+                *any_pet_grabbing = false;
                 exit_grab_cursor(pet, bounds, size, rng);
                 return;
             };
-            if !physics.chase_and_grab_cursor || cursor_speed > 480.0 || pet.state_timer <= 0.0 {
+            if !physics.chase_and_grab_cursor || pet.state_timer <= 0.0 || force_release_grab {
+                *any_pet_grabbing = false;
                 exit_grab_cursor(pet, bounds, size, rng);
                 return;
             }
-            // Playful wiggle tug anchored near cursor (never warps OS cursor)
-            let wiggle_x = (pet.anim_time * 14.0).sin() * 4.5;
-            let wiggle_y = (pet.anim_time * 11.0).cos() * 3.0;
-            let target_x = cx + pet.grab_offset.0 + wiggle_x;
-            let target_y = cy + pet.grab_offset.1 + wiggle_y;
-            let follow = (dt * 18.0).min(1.0);
-            pet.x += (target_x - pet.x) * follow;
-            pet.y += (target_y - pet.y) * follow;
-            pet.vx = 0.0;
-            pet.vy = 0.0;
+            // Anti-trap: release immediately if the user pulls the mouse away from last warped position
+            if let Some((wx, wy)) = pet.last_warped_pos {
+                let dist = ((cx - wx).powi(2) + (cy - wy).powi(2)).sqrt();
+                if dist > GRAB_RESISTANCE_THRESHOLD_PX {
+                    let recoil_dir = if pet.facing == Facing::Right {
+                        -1.0
+                    } else {
+                        1.0
+                    };
+                    pet.squash = 0.82;
+                    pet.vx = recoil_dir * physics.walk_speed * 0.9;
+                    if !pet.species.can_fly() && pet.on_ground {
+                        pet.vy = -physics.jump_height * 0.35;
+                        pet.on_ground = false;
+                    }
+                    out.push(Particle {
+                        x: pet.x + size * 0.5,
+                        y: pet.y - 4.0,
+                        vx: recoil_dir * 16.0,
+                        vy: -28.0,
+                        age: 0.0,
+                        lifetime: 0.95,
+                        kind: ParticleKind::Text("Hey!".to_string()),
+                    });
+                    out.push(Particle {
+                        x: pet.x + size * 0.5,
+                        y: pet.y + size * 0.8,
+                        vx: -recoil_dir * 20.0,
+                        vy: -12.0,
+                        age: 0.0,
+                        lifetime: 0.45,
+                        kind: ParticleKind::Dust,
+                    });
+                    *any_pet_grabbing = false;
+                    exit_grab_cursor(pet, bounds, size, rng);
+                    pet.cursor_chase_cooldown = 12.0;
+                    return;
+                }
+            }
+
+            // Drag the real OS cursor away toward a target corner / opposite side of the floor
+            let (mut tx, mut ty) = pet
+                .fly_target
+                .unwrap_or_else(|| pick_grab_runaway_target(pet, bounds, size, rng));
+            if pet.species.can_fly() {
+                let dist = steer_flying_toward(pet, tx, ty, physics.walk_speed * 2.0, dt);
+                if dist < 28.0 {
+                    let next = pick_grab_runaway_target(pet, bounds, size, rng);
+                    tx = next.0;
+                    ty = next.1;
+                }
+                pet.fly_target = Some((tx, ty));
+            } else {
+                let dx = tx - pet.x;
+                if dx.abs() < 24.0 {
+                    let next = pick_grab_runaway_target(pet, bounds, size, rng);
+                    tx = next.0;
+                    ty = next.1;
+                }
+                pet.fly_target = Some((tx, ty));
+                let dir = if tx < pet.x { -1.0 } else { 1.0 };
+                pet.facing = if dir < 0.0 {
+                    Facing::Left
+                } else {
+                    Facing::Right
+                };
+                pet.vx = dir * physics.walk_speed * 1.55;
+                if pet.on_ground
+                    && matches!(pet.species, SpeciesId::Bunny | SpeciesId::Frog)
+                    && rng.next_f32() < dt * 1.8
+                {
+                    pet.vy = -physics.jump_height * 0.55;
+                    pet.on_ground = false;
+                }
+                if pet.on_ground && pet.particle_cooldown <= 0.0 {
+                    pet.particle_cooldown = rng.range_f32(0.18, 0.30);
+                    out.push(Particle {
+                        x: pet.x + size * (0.5 - dir * 0.28),
+                        y: pet.y + size - 3.0,
+                        vx: -dir * rng.range_f32(16.0, 32.0),
+                        vy: rng.range_f32(-18.0, -6.0),
+                        age: 0.0,
+                        lifetime: 0.4,
+                        kind: ParticleKind::Dust,
+                    });
+                }
+            }
         }
         PetState::UseLitter => {
             step_use_litter(pet, dt, bounds, physics, floor_pet_y, props, rng, out);
@@ -795,12 +932,14 @@ fn exit_grab_cursor(pet: &mut Pet, bounds: &VirtualBounds, size: f32, rng: &mut 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_chase_cursor(
     pet: &mut Pet,
     dt: f32,
     bounds: &VirtualBounds,
     physics: &PhysicsConfig,
     cursor: Option<(f32, f32)>,
+    any_pet_grabbing: &mut bool,
     rng: &mut Rng,
     out: &mut Vec<Particle>,
 ) {
@@ -823,23 +962,32 @@ fn step_chase_cursor(
     let max_x = (bounds.right() - size).max(bounds.x);
     let high_cursor = cy < bounds.floor_y - size * 1.45;
 
-    // Catch cursor check (Frog gets extended tongue reach!)
+    // Catch cursor check (Frog gets extended tongue reach!); only one pet holds the OS cursor at a time.
     let catch_radius = if pet.species == SpeciesId::Frog {
         size * 0.90
     } else {
         size * 0.62
     };
-    if dist <= catch_radius {
+    if !*any_pet_grabbing && dist <= catch_radius {
         clear_special_flags(pet);
         pet.state = PetState::GrabCursor;
-        pet.state_timer = rng.range_f32(2.2, 3.0);
+        pet.state_timer = rng.range_f32(2.5, 3.5);
         pet.vx = 0.0;
         pet.vy = 0.0;
-        pet.grab_offset = if pet.facing == Facing::Left {
-            (-size * 0.28, -size * 0.50)
+        let target = pick_grab_runaway_target(pet, bounds, size, rng);
+        pet.fly_target = Some(target);
+        pet.facing = if target.0 < pet.x {
+            Facing::Left
         } else {
-            (-size * 0.72, -size * 0.50)
+            Facing::Right
         };
+        let (ax, ay) = cursor_grab_anchor(&pet.species, pet.facing);
+        pet.x = (cx - size * ax).clamp(bounds.x, max_x);
+        if pet.species.can_fly() || !pet.on_ground {
+            let max_y = (bounds.bottom() - size).max(bounds.y);
+            pet.y = (cy - size * ay).clamp(bounds.y, max_y);
+        }
+        *any_pet_grabbing = true;
         out.push(Particle {
             x: cx,
             y: cy - 16.0,

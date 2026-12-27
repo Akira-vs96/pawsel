@@ -292,6 +292,7 @@ pub struct Pet {
     pub wall_climb_side: Option<Facing>,
     pub chase_reach_active: bool,
     pub grab_offset: (f32, f32),
+    pub last_warped_pos: Option<(f32, f32)>,
     pub cursor_chase_cooldown: f32,
     pub litter_phase: LitterPhase,
     pub litter_cooldown: f32,
@@ -339,6 +340,7 @@ impl Pet {
             wall_climb_side: None,
             chase_reach_active: false,
             grab_offset: (0.0, 0.0),
+            last_warped_pos: None,
             cursor_chase_cooldown: 2.5,
             litter_phase: LitterPhase::Approaching,
             litter_cooldown: 32.0,
@@ -410,6 +412,7 @@ pub struct PetWorld {
     pub rng: Rng,
     last_cursor: Option<(f32, f32)>,
     pub cursor_speed: f32,
+    pub desired_cursor_warp: Option<(f32, f32)>,
     emit_scratch: Vec<Particle>,
 }
 
@@ -425,6 +428,7 @@ impl PetWorld {
             rng: Rng::new(seed),
             last_cursor: None,
             cursor_speed: 0.0,
+            desired_cursor_warp: None,
             emit_scratch: Vec::with_capacity(16),
         }
     }
@@ -530,19 +534,48 @@ impl PetWorld {
         self.particles.push(particle);
     }
 
+    pub fn force_release_all_grabs(&mut self) {
+        self.desired_cursor_warp = None;
+        for pet in &mut self.pets {
+            if pet.state == PetState::GrabCursor {
+                pet.last_warped_pos = None;
+                pet.cursor_chase_cooldown = 10.0;
+                pet.state = if pet.species.can_fly() {
+                    PetState::Fly
+                } else if pet.on_ground {
+                    PetState::Idle
+                } else {
+                    PetState::Fall
+                };
+                pet.state_timer = 1.8;
+            }
+        }
+    }
+
     pub fn step(&mut self, dt: f32, bounds: &VirtualBounds, cursor: Option<(f32, f32)>) {
+        self.step_with_input(dt, bounds, cursor, false);
+    }
+
+    pub fn step_with_input(
+        &mut self,
+        dt: f32,
+        bounds: &VirtualBounds,
+        cursor: Option<(f32, f32)>,
+        force_release_grab: bool,
+    ) {
         let dt = if dt.is_finite() {
             dt.clamp(0.0, 0.05)
         } else {
             0.0
         };
+        self.desired_cursor_warp = None;
         if dt <= 0.0 {
             return;
         }
 
         self.update_particles(dt, bounds);
 
-        // Compute smoothed OS cursor speed for releasing GrabCursor on sharp mouse flicks
+        // Compute smoothed OS cursor speed
         let instant_speed = match (self.last_cursor, cursor) {
             (Some((lx, ly)), Some((cx, cy))) => {
                 let dx = cx - lx;
@@ -563,6 +596,7 @@ impl PetWorld {
 
         let count = self.pets.len();
         let cursor_speed = self.cursor_speed;
+        let mut desired_cursor_warp: Option<(f32, f32)> = None;
         self.emit_scratch.clear();
         {
             let PetWorld {
@@ -573,6 +607,7 @@ impl PetWorld {
                 emit_scratch,
                 ..
             } = self;
+            let mut any_pet_grabbing = pets.iter().any(|p| p.state == PetState::GrabCursor);
             for pet in pets.iter_mut() {
                 fsm::step_pet_fsm(
                     pet,
@@ -581,11 +616,23 @@ impl PetWorld {
                     physics,
                     cursor,
                     cursor_speed,
+                    force_release_grab,
+                    &mut any_pet_grabbing,
                     props,
                     rng,
                     emit_scratch,
                 );
                 physics::step_pet_physics(pet, dt, bounds, physics);
+                if pet.state == PetState::GrabCursor && desired_cursor_warp.is_none() {
+                    let size = pet.pixel_size(physics.scale);
+                    let (ax, ay) = fsm::cursor_grab_anchor(&pet.species, pet.facing);
+                    let gx = (pet.x + size * ax)
+                        .clamp(bounds.x + 8.0, (bounds.right() - 8.0).max(bounds.x + 8.0));
+                    let gy = (pet.y + size * ay)
+                        .clamp(bounds.y + 8.0, (bounds.bottom() - 8.0).max(bounds.y + 8.0));
+                    pet.last_warped_pos = Some((gx, gy));
+                    desired_cursor_warp = Some((gx, gy));
+                }
             }
 
             // Fade props smoothly in/out
@@ -609,6 +656,7 @@ impl PetWorld {
             self.push_particle(p);
         }
         self.emit_scratch = emitted;
+        self.desired_cursor_warp = desired_cursor_warp;
     }
 
     fn update_particles(&mut self, dt: f32, bounds: &VirtualBounds) {

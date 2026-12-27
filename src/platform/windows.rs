@@ -13,7 +13,8 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetCursorPos, GetWindowLongPtrW, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, WS_EX_TOOLWINDOW,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetCursorPos, SetWindowLongPtrW, SetWindowPos,
+    WS_EX_TOOLWINDOW,
 };
 
 use crate::sim::MonitorRect;
@@ -83,6 +84,10 @@ pub fn global_cursor_pos() -> Option<(f32, f32)> {
     } else {
         None
     }
+}
+
+pub fn set_cursor_pos(x: i32, y: i32) -> bool {
+    unsafe { SetCursorPos(x, y) != 0 }
 }
 
 pub struct Win32OverlayHelper {

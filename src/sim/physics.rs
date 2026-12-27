@@ -6,7 +6,7 @@ fn pet_ignores_gravity(pet: &Pet) -> bool {
     pet.state == PetState::Dragged
         || pet.species.is_flying_only()
         || pet.state == PetState::Fly
-        || pet.state == PetState::GrabCursor
+        || (pet.state == PetState::GrabCursor && pet.species.can_fly())
         || pet.wall_climb_side.is_some()
         || (pet.state == PetState::ChaseCursor
             && (pet.species.can_fly()
